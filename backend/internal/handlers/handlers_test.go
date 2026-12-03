@@ -17,6 +17,29 @@ func init() {
 	gin.SetMode(gin.TestMode)
 }
 
+func TestReadiness(t *testing.T) {
+	h := NewHandlers(nil, nil, nil, "test-version")
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/ready", nil)
+
+	h.Readiness(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", w.Code)
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["status"] != "ready" || resp["ready"] != true || resp["version"] != "test-version" {
+		t.Errorf("unexpected body %v", resp)
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+}
+
 func TestHealthCheck(t *testing.T) {
 	startTime := time.Now().Add(-10 * time.Second)
 	h := &Handlers{
@@ -39,6 +62,9 @@ func TestHealthCheck(t *testing.T) {
 	}
 	if resp["status"] != "healthy" {
 		t.Errorf("expected status=healthy, got %v", resp["status"])
+	}
+	if resp["ready"] != true || resp["phase"] != "ready" {
+		t.Errorf("expected ready=true phase=ready, got %v %v", resp["ready"], resp["phase"])
 	}
 	if resp["service"] != "tsflow-backend" {
 		t.Errorf("expected service=tsflow-backend, got %v", resp["service"])
