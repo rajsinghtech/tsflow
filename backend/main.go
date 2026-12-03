@@ -43,7 +43,7 @@ func customLoggingMiddleware() gin.HandlerFunc {
 			)
 		},
 		Output:    os.Stdout,
-		SkipPaths: []string{"/health"}, // Skip health checks to reduce noise
+		SkipPaths: []string{"/health", "/ready"}, // Skip health checks to reduce noise
 	})
 }
 
@@ -73,7 +73,90 @@ func main() {
 		log.Fatalf("Configuration error: %v", err)
 	}
 
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = cfg.Port
+	}
+
+	// Listeners start before the database opens. Opening and loading a large
+	// database can take many minutes, and a probe that cannot connect gets
+	// the pod restarted. Until the routers are handed over below, /health
+	// answers 200 with status starting, /ready answers 503, and every other
+	// path answers 503 starting.
+	gate := newStartupGate(Version)
+	mainHandler := newHandoff(gate)
+	var metricsHandler, healthHandler *handoff
+	var metricsSrv, healthSrv, httpSrv, tlsSrv *http.Server
+	var tsnetSrv *tsnetserve.Server
+	if cfg.MetricsEnabled() && !cfg.MetricsSharesMainPort() {
+		metricsHandler = newHandoff(gate)
+		metricsSrv = newMetricsServer(cfg.MetricsListenAddr(), metricsHandler)
+		go func() {
+			if err := metricsSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				log.Fatalf("FATAL metrics listener failed: %v", err)
+			}
+		}()
+		log.Printf("Metrics: http://%s/metrics", cfg.MetricsListenAddr())
+	}
+
+	requestWhoIs, lazyWhoIs := openAccessWhoIs(cfg)
+
+	if cfg.TsnetServe {
+		// Probes cannot reach the tailnet. The health listener serves only
+		// /health and /ready, so no data route is exposed off the tailnet.
+		// It starts before tsnet joins so a slow join is not killed as
+		// unhealthy.
+		if cfg.TsnetHealthPort != "" {
+			healthHandler = newHandoff(gate)
+			healthSrv = newHTTPServer("0.0.0.0:"+cfg.TsnetHealthPort, healthHandler)
+			go func() {
+				if err := healthSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+					log.Fatalf("FATAL health listener failed: %v", err)
+				}
+			}()
+			log.Printf("Health: http://0.0.0.0:%s/health and /ready (no other routes)", cfg.TsnetHealthPort)
+		}
+
+		gate.SetPhase("joining tailnet")
+		tsnetCtx, tsnetCancel := context.WithTimeout(context.Background(), 60*time.Second)
+		var err error
+		tsnetSrv, err = tsnetserve.New(tsnetCtx, cfg)
+		tsnetCancel()
+		if err != nil {
+			log.Fatalf("Failed to start tsnet server: %v", err)
+		}
+		if lazyWhoIs != nil {
+			localClient, err := tsnetSrv.LocalClient()
+			if err != nil {
+				log.Fatalf("Failed to open tsnet local client: %v", err)
+			}
+			lazyWhoIs.Set(localClient)
+		}
+
+		tlsSrv = newHTTPServer("", mainHandler)
+		httpSrv = newHTTPServer("", mainHandler)
+		go func() {
+			if err := tlsSrv.Serve(tsnetSrv.TLSListener()); err != nil && err != http.ErrServerClosed {
+				log.Fatalf("FATAL tsnet TLS serve failed: %v", err)
+			}
+		}()
+		go func() {
+			if err := httpSrv.Serve(tsnetSrv.HTTPListener()); err != nil && err != http.ErrServerClosed {
+				log.Fatalf("FATAL tsnet HTTP serve failed: %v", err)
+			}
+		}()
+	} else {
+		httpSrv = newHTTPServer("0.0.0.0:"+port, mainHandler)
+		go func() {
+			if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				log.Fatalf("FATAL Failed to start server: %v", err)
+			}
+		}()
+		log.Printf("Listening on port %s; /ready answers 503 until the database is loaded", port)
+	}
+
 	// Initialize SQLite database
+	gate.SetPhase("opening database")
 	dbPath := os.Getenv("TSFLOW_DB_PATH")
 	if dbPath == "" {
 		// Default to data directory
@@ -114,6 +197,7 @@ func main() {
 	}
 
 	// Initialize database schema
+	gate.SetPhase("loading database")
 	ctx := context.Background()
 	initStarted := time.Now()
 	if err := store.Init(ctx); err != nil {
@@ -121,6 +205,7 @@ func main() {
 	}
 	initDuration := time.Since(initStarted)
 
+	gate.SetPhase("starting tailnets")
 	// Create one service and poller per tailnet. Env-only configuration is a
 	// single entry with id default, which is what the current API reads.
 	tailnets, err := cfg.ResolveTailnets()
@@ -195,8 +280,6 @@ func main() {
 	auditMgr := startAudit(ctx, pollerCtx, auditCfg, tailnets, registry)
 	handlerService.UseAudit(auditMgr, handlers.NewAuditGate(auditMgr != nil, auditCfg.Viewers))
 
-	requestWhoIs, lazyWhoIs := openAccessWhoIs(cfg)
-
 	// Configure Gin logging
 	var router *gin.Engine
 	if cfg.Environment == "production" {
@@ -235,6 +318,7 @@ func main() {
 	router.Use(middleware.CSPMiddleware())
 
 	router.GET("/health", handlerService.HealthCheck)
+	router.GET("/ready", handlerService.Readiness)
 
 	api := router.Group("/api")
 	api.Use(middleware.RateLimitMiddleware(middleware.DefaultRateLimitConfig()))
@@ -324,19 +408,12 @@ func main() {
 	// Metrics normally get their own listener. Pointing TSFLOW_METRICS_ADDR
 	// at PORT serves /metrics next to the UI instead, outside /api and its
 	// access checks.
-	var metricsSrv *http.Server
 	if promMetrics != nil {
 		if cfg.MetricsSharesMainPort() {
 			router.GET("/metrics", gin.WrapH(promMetrics.Handler()))
 			log.Printf("Metrics: /metrics on the main port %s", cfg.Port)
-		} else {
-			metricsSrv = newMetricsServer(cfg.MetricsListenAddr(), promMetrics.Handler())
-			go func() {
-				if err := metricsSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-					log.Fatalf("FATAL metrics listener failed: %v", err)
-				}
-			}()
-			log.Printf("Metrics: http://%s/metrics", cfg.MetricsListenAddr())
+		} else if metricsHandler != nil {
+			metricsHandler.Set(promMetrics.Handler())
 		}
 	}
 
@@ -350,11 +427,6 @@ func main() {
 		}
 	} else {
 		log.Println("Embedded frontend registered successfully")
-	}
-
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = cfg.Port
 	}
 
 	log.Printf("=== TSFlow Server Starting ===")
@@ -450,89 +522,41 @@ func main() {
 	} else {
 		log.Printf("Server ready at http://0.0.0.0:%s", port)
 	}
-	log.Printf("=== Server Started Successfully ===")
+	// Hand the listeners their real routers. From here /health reports
+	// healthy and /ready answers 200.
+	if healthHandler != nil {
+		healthRouter := gin.New()
+		healthRouter.Use(gin.Recovery())
+		healthRouter.GET("/health", handlerService.HealthCheck)
+		healthRouter.GET("/ready", handlerService.Readiness)
+		healthHandler.Set(healthRouter)
+	}
+	mainHandler.Set(router)
+	gate.SetPhase("ready")
+	log.Printf("=== Server Started Successfully === (startup took %s)", time.Since(gate.started).Round(time.Millisecond))
 
 	// Graceful shutdown handling
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+	log.Println("Shutting down server...")
 
-	if cfg.TsnetServe {
-		// Probes cannot reach the tailnet. The health listener serves only
-		// /health, so no data route is exposed off the tailnet. It starts
-		// before tsnet joins so a slow join is not killed as unhealthy.
-		var healthSrv *http.Server
-		if cfg.TsnetHealthPort != "" {
-			healthRouter := gin.New()
-			healthRouter.Use(gin.Recovery())
-			healthRouter.GET("/health", handlerService.HealthCheck)
-			healthSrv = newHTTPServer("0.0.0.0:"+cfg.TsnetHealthPort, healthRouter)
-			go func() {
-				if err := healthSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-					log.Fatalf("FATAL health listener failed: %v", err)
-				}
-			}()
-			log.Printf("Health: http://0.0.0.0:%s/health (no other routes)", cfg.TsnetHealthPort)
-		}
-
-		tsnetCtx, tsnetCancel := context.WithTimeout(context.Background(), 60*time.Second)
-		tsnetSrv, err := tsnetserve.New(tsnetCtx, cfg)
-		tsnetCancel()
-		if err != nil {
-			log.Fatalf("Failed to start tsnet server: %v", err)
-		}
-		if lazyWhoIs != nil {
-			localClient, err := tsnetSrv.LocalClient()
-			if err != nil {
-				log.Fatalf("Failed to open tsnet local client: %v", err)
-			}
-			lazyWhoIs.Set(localClient)
-		}
-
-		tlsSrv := newHTTPServer("", router)
-		httpSrv := newHTTPServer("", router)
-		go func() {
-			if err := tlsSrv.Serve(tsnetSrv.TLSListener()); err != nil && err != http.ErrServerClosed {
-				log.Fatalf("FATAL tsnet TLS serve failed: %v", err)
-			}
-		}()
-		go func() {
-			if err := httpSrv.Serve(tsnetSrv.HTTPListener()); err != nil && err != http.ErrServerClosed {
-				log.Fatalf("FATAL tsnet HTTP serve failed: %v", err)
-			}
-		}()
-
-		<-quit
-		log.Println("Shutting down server...")
-
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer shutdownCancel()
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if tlsSrv != nil {
 		tlsSrv.Shutdown(shutdownCtx)
-		httpSrv.Shutdown(shutdownCtx)
-		if healthSrv != nil {
-			healthSrv.Shutdown(shutdownCtx)
-		}
-		if metricsSrv != nil {
-			metricsSrv.Shutdown(shutdownCtx)
-		}
+	}
+	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("Error shutting down HTTP server: %v", err)
+	}
+	if healthSrv != nil {
+		healthSrv.Shutdown(shutdownCtx)
+	}
+	if metricsSrv != nil {
+		metricsSrv.Shutdown(shutdownCtx)
+	}
+	shutdownCancel()
+	if tsnetSrv != nil {
 		tsnetSrv.Close()
-	} else {
-		httpSrv := newHTTPServer("0.0.0.0:"+port, router)
-		go func() {
-			if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				log.Fatalf("FATAL Failed to start server: %v", err)
-			}
-		}()
-
-		<-quit
-		log.Println("Shutting down server...")
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if err := httpSrv.Shutdown(shutdownCtx); err != nil {
-			log.Printf("Error shutting down HTTP server: %v", err)
-		}
-		if metricsSrv != nil {
-			metricsSrv.Shutdown(shutdownCtx)
-		}
-		shutdownCancel()
 	}
 
 	// Stop the pollers gracefully. Each poller cancels its own requests.

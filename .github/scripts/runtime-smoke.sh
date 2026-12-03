@@ -55,6 +55,9 @@ if ! grep -q '"status":"healthy"' <<<"$health_body"; then
     exit 1
 fi
 
+ready_body="$(curl --fail --silent --show-error --compressed "http://127.0.0.1:${runtime_port}/ready")"
+grep -q '"status":"ready"' <<<"$ready_body"
+
 api_health_body="$(curl --fail --silent --show-error --compressed "http://127.0.0.1:${runtime_port}/api/health")"
 grep -q '"service":"tsflow-backend"' <<<"$api_health_body"
 

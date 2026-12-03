@@ -99,11 +99,25 @@ func (h *Handlers) UseRegistry(registry *services.Registry) {
 func (h *Handlers) HealthCheck(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"status":    "healthy",
+		"ready":     true,
+		"phase":     "ready",
 		"timestamp": time.Now().UTC(),
 		"startTime": h.startTime.UTC(),
 		"uptime":    time.Since(h.startTime).Seconds(),
 		"version":   h.version,
 		"service":   "tsflow-backend",
+	})
+}
+
+// Readiness answers 200 once the server is serving its routes. Before that
+// main's startup gate answers /ready with 503.
+func (h *Handlers) Readiness(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{
+		"status":  "ready",
+		"ready":   true,
+		"version": h.version,
+		"service": "tsflow-backend",
 	})
 }
 
