@@ -3,7 +3,7 @@ module github.com/rajsinghtech/tsflow/backend
 go 1.27.4
 
 require (
-	cloud.google.com/go/auth v0.24.6
+	cloud.google.com/go/auth v0.24.7
 	cloud.google.com/go/storage v1.71.1
 	github.com/aws/aws-sdk-go-v2 v1.49.1
 	github.com/aws/aws-sdk-go-v2/config v1.33.30
