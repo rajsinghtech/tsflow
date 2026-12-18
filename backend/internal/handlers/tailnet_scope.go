@@ -140,11 +140,6 @@ func (h *Handlers) bindTailnet(c *gin.Context) (tailnetScope, bool) {
 	return tailnetScope{id: binding.ID, service: binding.Service, poller: binding.Poller}, true
 }
 
-func scopeFrom(entry *services.TailnetRuntime) tailnetScope {
-	binding := bindingFrom(entry)
-	return tailnetScope{id: binding.ID, service: binding.Service, poller: binding.Poller}
-}
-
 func bindingFrom(entry *services.TailnetRuntime) TailnetBinding {
 	if entry == nil {
 		return TailnetBinding{}

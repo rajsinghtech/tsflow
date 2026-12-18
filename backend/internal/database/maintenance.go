@@ -362,6 +362,12 @@ func (s *SQLiteStore) Cleanup(ctx context.Context, tailnetID string, retention t
 	}
 	cutoff := time.Now().UTC().Unix() - int64(retention.Seconds())
 	var total int64
+	// Rollup rows retention will remove. Slices remove them as they go, so
+	// count them up front to report the same total as a single pass.
+	prunedRollups, err := s.countRollupsBefore(ctx, tailnetID, cutoff)
+	if err != nil {
+		return 0, err
+	}
 	for {
 		n, done, err := s.cleanupSlice(ctx, tailnetID, cutoff)
 		if err != nil {
@@ -401,12 +407,11 @@ func (s *SQLiteStore) Cleanup(ctx context.Context, tailnetID string, retention t
 	if err := pruneBucketRows(ctx, tx, tailnetID, cutoff); err != nil {
 		return 0, err
 	}
-	pruned, err := pruneHourRollups(ctx, tx, tailnetID, cutoff)
-	if err != nil {
+	if _, err := pruneHourRollups(ctx, tx, tailnetID, cutoff); err != nil {
 		return 0, err
 	}
-	if pruned > 0 {
-		total += pruned
+	if prunedRollups > 0 {
+		total += prunedRollups
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM object_metadata_nodes
@@ -488,10 +493,38 @@ func (s *SQLiteStore) cleanupSlice(ctx context.Context, tailnetID string, cutoff
 		}
 		total += n
 	}
+	// Keep the hourly rollups in step with the minute rows in the same
+	// commit. Graph reads take closed hours from node_pair_hours, so a slice
+	// that deleted minute rows but left their rollups would let a read see
+	// data that retention already removed.
+	if err := pruneBucketRows(ctx, tx, tailnetID, upTo); err != nil {
+		return 0, false, err
+	}
+	if _, err := pruneHourRollups(ctx, tx, tailnetID, upTo); err != nil {
+		return 0, false, err
+	}
 	if err := s.commitWrite(tx, tailnetID); err != nil {
 		return 0, false, fmt.Errorf("failed to commit cleanup: %w", err)
 	}
+	s.hourCache.invalidateBelow(tailnetID, (upTo/hourSeconds)*hourSeconds+hourSeconds)
 	return total, upTo >= cutoff, nil
+}
+
+// countRollupsBefore counts the node_pair_hours rows that pruneHourRollups
+// deletes for cutoff: every hour that ends at or before cutoff and, when
+// cutoff falls inside an hour, that hour.
+func (s *SQLiteStore) countRollupsBefore(ctx context.Context, tailnetID string, cutoff int64) (int64, error) {
+	limit := (cutoff / hourSeconds) * hourSeconds
+	if cutoff > limit {
+		limit += hourSeconds
+	}
+	var n int64
+	if err := s.writer.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM node_pair_hours WHERE tailnet_id = ? AND bucket < ?", tailnetID, limit,
+	).Scan(&n); err != nil {
+		return 0, fmt.Errorf("failed to count node_pair_hours: %w", err)
+	}
+	return n, nil
 }
 
 // GetStats returns row counts, database size, and data range.

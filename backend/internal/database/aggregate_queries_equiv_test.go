@@ -720,13 +720,7 @@ type pairRowView struct {
 func pairRowsJSON(rows []NodePairAggregate) string {
 	views := make([]pairRowView, len(rows))
 	for i, row := range rows {
-		views[i] = pairRowView{
-			Bucket: row.Bucket, SrcNodeID: row.SrcNodeID, DstNodeID: row.DstNodeID, TrafficType: row.TrafficType,
-			TxBytes: row.TxBytes, RxBytes: row.RxBytes, TxPkts: row.TxPkts, RxPkts: row.RxPkts, FlowCount: row.FlowCount,
-			Protocols: row.Protocols, ProtocolBytes: row.ProtocolBytes, Ports: row.Ports,
-			TxPorts: row.TxPorts, RxPorts: row.RxPorts, TxProtocolBytes: row.TxProtocolBytes, RxProtocolBytes: row.RxProtocolBytes,
-			DirectionalPorts: row.DirectionalPorts,
-		}
+		views[i] = pairRowView(row)
 	}
 	encoded, err := json.MarshalIndent(views, "", "  ")
 	if err != nil {
