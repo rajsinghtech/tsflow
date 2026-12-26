@@ -25,7 +25,7 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.64.0
 	tailscale.com v1.106.8
-	tailscale.com/client/tailscale/v2 v2.12.0
+	tailscale.com/client/tailscale/v2 v2.13.0
 )
 
 require (
