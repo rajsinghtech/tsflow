@@ -13,7 +13,7 @@ require (
 	github.com/aws/smithy-go v1.32.1
 	github.com/gin-contrib/cors v1.7.12
 	github.com/gin-contrib/gzip v1.2.11
-	github.com/gin-gonic/gin v1.12.0
+	github.com/gin-gonic/gin v1.13.0
 	github.com/google/jsonschema-go v0.4.4
 	github.com/joho/godotenv v1.5.1
 	github.com/klauspost/compress v1.20.5
