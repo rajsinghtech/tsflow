@@ -83,12 +83,12 @@ Off unless you set it. See [Internal access control](../README.md#internal-acces
 | `TSFLOW_DB_PATH` | `./data/tsflow.db` | |
 | `TSFLOW_SKIP_DB_BACKUP` | - | `1` skips the copy made before the 1.7 migration. |
 | `TSFLOW_POLL_INTERVAL` | `5m` | |
-| `TSFLOW_INITIAL_BACKFILL` | `6h` | |
+| `TSFLOW_INITIAL_BACKFILL` | `6h` | A tailnets file entry can override it with `initial_backfill`. |
 | `TSFLOW_POLL_DELAY` | `2m` | API backend only. Polls stop this far behind now. `0` polls up to now. |
 | `TSFLOW_GRAPH_CACHE_MB` | `256` | Cache of closed hours for the graph. `0` turns it off. |
 | `TSFLOW_SQLITE_CACHE_MB` | `1024` | SQLite page cache of the writer connection. Read connections keep about 40 MiB each. |
 | `TSFLOW_SQLITE_MMAP_MB` | `1024` | SQLite `mmap_size` for every connection. `0` turns mmap off. |
-| `TSFLOW_RETENTION` | `720h` (API), off (S3, GCS) | `0` turns cleanup off. Logs and objects older than this are not imported. |
+| `TSFLOW_RETENTION` | `720h` (API), off (S3, GCS) | `0` turns cleanup off. Logs and objects older than this are not imported. A tailnets file entry can override it with `retention`. |
 
 ## Configuration audit logs
 

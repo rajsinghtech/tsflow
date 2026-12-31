@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/rajsinghtech/tsflow/backend/internal/database"
 	"gopkg.in/yaml.v3"
@@ -57,6 +58,11 @@ type TailnetSpec struct {
 	// Audit is the optional audit block from the tailnets file. Nil means
 	// the entry has none. Use ResolveAudit for the effective source.
 	Audit *AuditSource
+	// Retention and InitialBackfill override TSFLOW_RETENTION and
+	// TSFLOW_INITIAL_BACKFILL for this tailnet. Nil inherits. A zero
+	// Retention turns cleanup off.
+	Retention       *time.Duration
+	InitialBackfill *time.Duration
 }
 
 // ServiceConfig returns the Tailscale client settings for this tailnet.
@@ -224,6 +230,8 @@ type tailnetFileEntry struct {
 	WebIdentityTokenFile  string
 	Auth                  *tailnetAuthBlock
 	Audit                 *AuditSource
+	Retention             *time.Duration
+	InitialBackfill       *time.Duration
 }
 
 type tailnetAuthBlock struct {
@@ -472,6 +480,11 @@ func (e tailnetFileEntry) finish(where string, spec TailnetSpec, global *Config)
 	spec.RoleARN = strings.TrimSpace(e.RoleARN)
 	spec.WebIdentityTokenFile = strings.TrimSpace(e.WebIdentityTokenFile)
 	spec.Audit = e.Audit
+	spec.Retention = e.Retention
+	spec.InitialBackfill = e.InitialBackfill
+	if e.InitialBackfill != nil && *e.InitialBackfill <= 0 {
+		return TailnetSpec{}, fmt.Errorf("%s initial_backfill must be positive", where)
+	}
 	if err := validateTailnetFlow(where, spec, global); err != nil {
 		return TailnetSpec{}, err
 	}
@@ -541,6 +554,8 @@ var tailnetEntryFields = map[string]struct{}{
 	"web_identity_token_file":  {},
 	"auth":                     {},
 	"audit":                    {},
+	"retention":                {},
+	"initial_backfill":         {},
 }
 
 var tailnetAuthFields = map[string]struct{}{
@@ -726,6 +741,12 @@ func entryFromMap(fields map[string]any, index int) (tailnetFileEntry, error) {
 			return tailnetFileEntry{}, err
 		}
 		entry.Audit = block
+	}
+	if entry.Retention, err = durationField(fields, "retention", where); err != nil {
+		return tailnetFileEntry{}, err
+	}
+	if entry.InitialBackfill, err = durationField(fields, "initial_backfill", where); err != nil {
+		return tailnetFileEntry{}, err
 	}
 	return entry, nil
 }

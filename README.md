@@ -145,6 +145,21 @@ tailnets:
 
 `prod` reads a GCS bucket with Application Default Credentials. `staging` assumes a role in another account with a Google-issued ID token. `lab` has no streaming bucket and uses the Tailscale API logs endpoint.
 
+`retention` and `initial_backfill` override `TSFLOW_RETENTION` and `TSFLOW_INITIAL_BACKFILL` for one tailnet. Both take Go durations (`96h`) or whole days (`30d`), and `retention: 0` keeps that tailnet's data forever. Left out, they inherit the process values. Older tsflow builds reject a file that uses these fields, so remove them before rolling back. The older build then applies `TSFLOW_RETENTION` to every tailnet and deletes anything older on its first cleanup. To keep that history, first raise `TSFLOW_RETENTION` to the longest per-tailnet value, or set it to `0` if any entry uses `retention: 0`.
+
+```yaml
+tailnets:
+  - id: prod
+    tailnet: prod.example.com
+    api_key_env: PROD_TAILSCALE_API_KEY
+    retention: 96h
+    initial_backfill: 2h
+  - id: lab
+    tailnet: lab.example.com
+    api_key_env: LAB_TAILSCALE_API_KEY
+    retention: 30d
+```
+
 JSON uses the same fields:
 
 ```json
