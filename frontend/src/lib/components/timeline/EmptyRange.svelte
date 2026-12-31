@@ -36,7 +36,7 @@
 		<p class="max-w-md text-sm text-muted-foreground">{failure.hint}</p>
 		<p class="max-w-md break-words font-mono text-xs text-destructive" data-testid="poll-error">{failure.error}</p>
 	{:else}
-		<p class="font-medium">No data in this range</p>
+		<p class="font-medium">{$windowCoverage.kind !== 'full' && $windowCoverage.backlog ? 'Backlog replaying' : 'No data in this range'}</p>
 		<p class="max-w-md text-sm text-muted-foreground">{reason}</p>
 	{/if}
 	{#if stored}

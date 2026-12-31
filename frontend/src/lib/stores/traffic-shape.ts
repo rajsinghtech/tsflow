@@ -1,7 +1,7 @@
 import { derived, get, writable } from 'svelte/store';
 import { tailscaleService } from '#lib/services';
 import { resolveCoverage, sparklineWindows, type TrafficPoint } from '#lib/components/timeline/time-window';
-import { dataSpans, rangeCoverage, type RangeCoverage, type Span } from '#lib/components/timeline/range-coverage';
+import { dataSpans, rangeCoverage, spanKey, unfilledSpan, type RangeCoverage, type Span } from '#lib/components/timeline/range-coverage';
 import { dataSourceStore } from './data-source-store';
 import { selectedTailnetId } from './tailnet-store';
 
@@ -20,7 +20,8 @@ function shapeKey(earliest: string, latest: string): string {
 
 // Loads the overview once per stored range. Pages share it, so moving between
 // tabs does not fetch it again.
-export function loadTrafficShape(earliest: string | undefined, latest: string | undefined): void {
+// A moving backlog reloads it too, because it fills gaps inside the range.
+export function loadTrafficShape(earliest: string | undefined, latest: string | undefined, backlog: Span | null = null): void {
 	if (!earliest || !latest) {
 		controller?.abort();
 		controller = null;
@@ -31,7 +32,7 @@ export function loadTrafficShape(earliest: string | undefined, latest: string | 
 	const start = new Date(earliest).getTime();
 	const end = new Date(latest).getTime();
 	if (!(end > start)) return;
-	const key = shapeKey(earliest, latest);
+	const key = `${shapeKey(earliest, latest)}|${spanKey(backlog)}`;
 	if (key === loadedKey) return;
 	loadedKey = key;
 	controller?.abort();
@@ -89,14 +90,17 @@ export const storedCoverage = derived([dataSourceStore, trafficPoints], ([$sourc
 
 export const storedSpans = derived(trafficPoints, ($points) => ($points ? dataSpans($points) : null));
 
+// Flow logs still waiting to be ingested.
+export const unfilledBacklog = derived(dataSourceStore, ($source) => unfilledSpan($source.pollerStatus));
+
 // How much of the selected window has stored data.
 export const windowCoverage = derived(
-	[dataSourceStore, storedCoverage, storedSpans],
-	([$source, $coverage, $spans]): RangeCoverage => {
+	[dataSourceStore, storedCoverage, storedSpans, unfilledBacklog],
+	([$source, $coverage, $spans, $backlog]): RangeCoverage => {
 		const start = $source.selectedStart?.getTime();
 		const end = $source.selectedEnd?.getTime();
 		if (start === undefined || end === undefined) return { kind: 'full' };
-		return rangeCoverage(start, end, $coverage, $spans);
+		return rangeCoverage(start, end, $coverage, $spans, $backlog);
 	}
 );
 

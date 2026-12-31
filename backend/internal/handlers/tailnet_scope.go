@@ -176,6 +176,10 @@ type TailnetPollerStatus struct {
 	FlowBackend   string    `json:"flowBackend"`
 	LastError     string    `json:"lastError,omitempty"`
 	LastErrorTime time.Time `json:"lastErrorTime,omitzero"`
+
+	Cursor         time.Time          `json:"cursor,omitzero" jsonschema:"Poll cursor. Flow logs before it have been read."`
+	PendingObjects int                `json:"pendingObjects,omitempty" jsonschema:"Flow log objects waiting to be ingested."`
+	Unfilled       *services.TimeSpan `json:"unfilled,omitempty" jsonschema:"Time span whose flow logs are not all ingested yet, for example while a backlog replays. Newer data may already be stored after it."`
 }
 
 // TailnetSummary is one configured tailnet without credentials.
@@ -264,6 +268,10 @@ func pollerStatus(p *services.Poller) TailnetPollerStatus {
 	if t := timeStat(stats["lastErrorTime"]); !t.IsZero() {
 		status.LastErrorTime = t
 	}
+	progress := p.IngestProgress()
+	status.Cursor = progress.Cursor
+	status.PendingObjects = progress.PendingObjects
+	status.Unfilled = progress.Unfilled
 	return status
 }
 

@@ -69,6 +69,10 @@ export interface PollerStatus {
 	// Set while the most recent poll failed; a good poll clears it.
 	lastError?: string;
 	lastErrorTime?: string;
+	// Set while flow logs wait to be ingested, for example during a backlog.
+	cursor?: string;
+	pendingObjects?: number;
+	unfilled?: { start: string; end: string };
 	database?: {
 		tableCounts?: {
 			flow_logs_current?: number;

@@ -15,6 +15,7 @@
 		recent = [],
 		coverage = null,
 		spans = null,
+		backlog = null,
 		onCommit,
 		onZone
 	}: {
@@ -23,6 +24,7 @@
 		recent?: RecentRange[];
 		coverage?: Span | null;
 		spans?: Span[] | null;
+		backlog?: Span | null;
 		onCommit: (intent: RangeIntent) => void;
 		onZone: (zone: TimeZoneMode) => void;
 	} = $props();
@@ -39,7 +41,7 @@
 		if (!parsed.ok) return null;
 		const range = intentRange(parsed.intent, coverage);
 		if (!range) return null;
-		return coverageNote(rangeCoverage(range.start, range.end, coverage, spans), coverage, zone);
+		return coverageNote(rangeCoverage(range.start, range.end, coverage, spans, backlog), coverage, zone);
 	});
 
 	$effect(() => {

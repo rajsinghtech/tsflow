@@ -1,13 +1,15 @@
 import { get, writable } from 'svelte/store';
 import { tailscaleService } from '#lib/services';
 import type { TrafficPoint } from '#lib/components/timeline/time-window';
+import { overlaps, spanKey, type Span } from '#lib/components/timeline/range-coverage';
 import { selectedTailnetId } from './tailnet-store';
 
 // Per-minute traffic for the time bar chart when it shows a short span. The
 // hourly overview is too coarse to read a rate off a few hours, and the
 // backend only returns minute buckets for windows of two hours or less, so
 // the span is fetched in fixed two-hour slices. Finished slices never change
-// and are cached; only the slice holding the newest data is fetched again.
+// and are cached; only the slice holding the newest data and slices inside a
+// backlog that is still being ingested are fetched again.
 // Minute buckets come from the per-tailnet bandwidth table (one row per
 // minute, whatever the node count), so a slice is cheap even at 20k nodes.
 
@@ -38,6 +40,14 @@ export function detailSlices(start: number, end: number, dataEnd: number): { sta
 	return slices;
 }
 
+// Slices cached before the poller status arrived may hold the gap.
+function evictBacklog(backlog: Span) {
+	for (const key of cache.keys()) {
+		const [start, end] = key.split('|').slice(-2).map(Number);
+		if (overlaps({ start, end }, backlog)) cache.delete(key);
+	}
+}
+
 async function fetchSlice(start: number, end: number, signal: AbortSignal): Promise<TrafficPoint[]> {
 	const response = await tailscaleService.getBandwidth(new Date(start), new Date(end), undefined, signal);
 	const durationMs = Math.max(60_000, (response.metadata?.bucketSeconds || 60) * 1000);
@@ -57,12 +67,13 @@ async function fetchSlice(start: number, end: number, signal: AbortSignal): Prom
 
 // Loads minute data for [start, end]. Spans longer than DETAIL_MAX_SPAN_MS
 // clear the detail and the chart falls back to the hourly overview.
-export function loadTrafficDetail(start: number, end: number, dataEnd: number): void {
+export function loadTrafficDetail(start: number, end: number, dataEnd: number, backlog: Span | null = null): void {
 	const tailnet = get(selectedTailnetId);
 	if (tailnet !== cacheTailnet) {
 		cache.clear();
 		cacheTailnet = tailnet;
 	}
+	if (backlog) evictBacklog(backlog);
 	const span = end - start;
 	if (!(span > 0) || span > DETAIL_MAX_SPAN_MS || !(dataEnd > start)) {
 		controller?.abort();
@@ -72,7 +83,8 @@ export function loadTrafficDetail(start: number, end: number, dataEnd: number): 
 		return;
 	}
 	const slices = detailSlices(start, end, dataEnd);
-	const key = `${tailnet ?? ''}|${slices.map((slice) => `${slice.start}-${slice.end}`).join(',')}`;
+	const filling = slices.some((slice) => overlaps(slice, backlog)) ? `|${spanKey(backlog)}` : '';
+	const key = `${tailnet ?? ''}|${slices.map((slice) => `${slice.start}-${slice.end}`).join(',')}${filling}`;
 	if (key === requestKey) return;
 	requestKey = key;
 	controller?.abort();
@@ -84,7 +96,7 @@ export function loadTrafficDetail(start: number, end: number, dataEnd: number): 
 			const hit = cache.get(sliceKey);
 			if (hit) return hit;
 			const points = await fetchSlice(slice.start, slice.end, current.signal);
-			if (slice.end - slice.start === DETAIL_CHUNK_MS) {
+			if (slice.end - slice.start === DETAIL_CHUNK_MS && !overlaps(slice, backlog) && !current.signal.aborted) {
 				cache.set(sliceKey, points);
 				if (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value as string);
 			}
