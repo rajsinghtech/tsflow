@@ -338,3 +338,13 @@ func TestAuditGate(t *testing.T) {
 		t.Fatal("a group may be listed without its prefix")
 	}
 }
+
+func TestAuditGateRefusesOtherPlanes(t *testing.T) {
+	g := NewAuditGate(true, []string{"ada@example.com", "group:ops"})
+	if !g.Allows(true, access.Identity{Login: "ada@example.com"}) {
+		t.Fatal("default plane viewer refused")
+	}
+	if g.Allows(true, access.Identity{Login: "ada@example.com", Groups: []string{"group:ops"}, Plane: "partner"}) {
+		t.Fatal("viewer on another plane allowed")
+	}
+}

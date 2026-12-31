@@ -124,6 +124,12 @@ func unknownTailnet(id string) error {
 func (h *Handlers) bindTailnet(c *gin.Context) (tailnetScope, bool) {
 	ident, restricted := access.FromGin(c)
 	binding, err := h.BindTailnet(restricted, ident.Allow, c.Query("tailnet"))
+	// The UI omits the parameter when the list it was shown has one tailnet,
+	// which is also the case for a viewer granted one of several.
+	var missing *TailnetError
+	if restricted && ident.ExtendedGrants && errors.As(err, &missing) && missing.Status == http.StatusBadRequest && len(missing.Tailnets) == 1 {
+		binding, err = h.BindTailnet(restricted, ident.Allow, missing.Tailnets[0])
+	}
 	if err != nil {
 		var te *TailnetError
 		if !errors.As(err, &te) {

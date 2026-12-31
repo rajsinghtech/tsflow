@@ -257,13 +257,13 @@ TSFlow will be accessible at both `https://tsflow.<your-tailnet>.ts.net` and `ht
 
 Access control is off unless you set it. With the variables below unset, every request behaves as it does today, including `GET /api/tailnets` and the data routes. Health checks stay open either way: `GET /health` and `GET /api/health`.
 
-When it is on, a viewer needs a Tailscale application capability, or membership in a mapped group, unless you set `TSFLOW_ACCESS_GRANTS=identity`. That setting is explicit: any resolved WhoIs identity, or a `Tailscale-User-Login` header from a trusted proxy, can see every configured tailnet, and no identity is 403. whoami and autoscope still work. Unset, or `required`, still requires a capability or a group grant, including when `TSFLOW_ACCESS_MODE` is set. The capability name is `TSFLOW_ACCESS_CAPABILITY`. The example below uses `example.com/cap/tsflow`. Each grant is a JSON object. The only field is optional:
+When it is on, a viewer needs a Tailscale application capability, or membership in a mapped group, unless you set `TSFLOW_ACCESS_GRANTS=identity`. That setting is explicit: any resolved WhoIs identity, or a `Tailscale-User-Login` header from a trusted proxy, can see every configured tailnet, and no identity is 403. whoami and autoscope still work. Unset, or `required`, still requires a capability or a group grant, including when `TSFLOW_ACCESS_MODE` is set. `identity` ignores a grant map, so a map that limits tailnets logs a warning at startup, and is refused with `TSFLOW_ACCESS_EXTENDED_GRANTS=true`. The capability name is `TSFLOW_ACCESS_CAPABILITY`. The example below uses `example.com/cap/tsflow`. Each grant is a JSON object. The only field is optional:
 
 ```json
 {"tailnets": ["default", "lab"]}
 ```
 
-Omit `tailnets`, or include `"*"`, to allow every configured tailnet id. Those ids are the ones from `TSFLOW_TAILNETS_FILE` (`default` when you use the single-tailnet environment variables). A request with no matching capability and no mapped group is `403` with `missing access grant`. `GET /api/tailnets` lists only the tailnets that grant allows. Other data routes return `403` for a tailnet the grant does not include. If several grants match, the tailnet lists are unioned. One grant that allows every tailnet allows every tailnet.
+Omit `tailnets`, or include `"*"`, to allow every configured tailnet id. Those ids are the ones from `TSFLOW_TAILNETS_FILE` (`default` when you use the single-tailnet environment variables). A request with no matching capability and no mapped group is `403` with `missing access grant`. `GET /api/tailnets` lists only the tailnets that grant allows. Other data routes return `403` for a tailnet the grant does not include. With `TSFLOW_ACCESS_EXTENDED_GRANTS=true`, when a viewer is granted exactly one configured tailnet, data routes use it if `tailnet` is omitted. If several grants match, the tailnet lists are unioned. One grant that allows every tailnet allows every tailnet.
 
 Identity is logged per request only when `TSFLOW_LOG_LEVEL=debug`.
 
@@ -318,8 +318,22 @@ If a local tailscaled socket is reachable, header mode calls WhoIs on the `X-For
 
 Some proxies forward identity and a groups header, and do not forward app capabilities. Set `TSFLOW_ACCESS_GROUPS_HEADER` to that header name. Values are comma-separated and must match the keys in the grant map exactly. Load the map from `TSFLOW_ACCESS_GROUP_GRANTS` or `TSFLOW_ACCESS_GROUP_GRANTS_FILE`, not both. The values use the same grant object as the capability. A mapped group grants access. If a request has both a capability and mapped groups, the tailnet lists are unioned.
 
+By default every key matches groups only. Set `TSFLOW_ACCESS_EXTENDED_GRANTS=true` to turn on the login, tag, `*` and plane grants below. A key that is a login (it contains `@` and does not start with `group:`) or a tag (`tag:bot`) then also matches the caller's own login, ignoring case. A tag key matches when your proxy sends a tagged node's tag as its login, or when WhoIs reports that tag on the node. Other keys match groups only.
+
 ```json
-{"group:eng": {"tailnets": ["default"]}, "group:ops": {}, "ops@example.com": {"tailnets": ["lab"]}}
+{"group:eng": {"tailnets": ["default"]}, "group:ops": {}, "ops@example.com": {"tailnets": ["lab"]}, "tag:bot": {"tailnets": ["lab"]}}
+```
+
+The key `"*"` is an opt-in default grant for every identified person, unioned with their other grants. A person is a caller whose login contains `@`. Tagged callers never get it, and neither do callers on a plane other than the default one (below).
+
+```json
+{"*": {"tailnets": ["default"]}, "group:ops": {"tailnets": ["default", "lab"]}}
+```
+
+Some proxies serve callers from more than one source, such as a partner's tailnet, and mark those requests with a header. Set `TSFLOW_ACCESS_PLANE_HEADER` to that header so a login or group from one source cannot use another's grant. A grant with `"plane": "partner"` applies only when the header is `partner`. A grant without `plane` applies only when the header is absent. Each key belongs to one plane. Audit viewers apply to the default plane only. This needs extended grants, `TSFLOW_ACCESS_LOCAL_WHOIS=off` and no capability, and the proxy must always set or remove the header.
+
+```json
+{"group:eng": {"tailnets": ["default"]}, "partners": {"tailnets": ["lab"], "plane": "partner"}}
 ```
 
 Caddy, using the Tailscale plugin for identity. `tailscale_user` is the full login and `tailscale_name` is the display name. If the proxy also sends a groups header, forward that header under the name you set in `TSFLOW_ACCESS_GROUPS_HEADER`.

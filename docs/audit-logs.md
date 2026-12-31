@@ -72,6 +72,8 @@ Audit data shows who did what, so it has its own permission:
 - With access control off, anyone who can reach tsflow can read it, the
   same as flow data.
 - A viewer's tailnet allowlist still applies.
+- With `TSFLOW_ACCESS_PLANE_HEADER`, only callers on the default plane (no
+  plane header) can read audit data.
 
 ## Storage
 

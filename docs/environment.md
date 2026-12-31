@@ -60,14 +60,16 @@ Off unless you set it. See [Internal access control](../README.md#internal-acces
 |----------|---------|-------|
 | `TSFLOW_ACCESS_MODE` | - | `tsnet` or `header`. |
 | `TSFLOW_ACCESS_CAPABILITY` | - | App capability name, for example `example.com/cap/tsflow`. |
-| `TSFLOW_ACCESS_GRANTS` | `required` | `identity` lets any known identity see every tailnet. |
+| `TSFLOW_ACCESS_GRANTS` | `required` | `identity` lets any known identity see every tailnet. With a grant map that limits tailnets it logs a warning, or is refused when extended grants are on. |
 | `TSFLOW_ACCESS_TRUSTED_PROXIES` | - | Required in header mode. Identity headers are read only from these CIDRs. |
 | `TSFLOW_ACCESS_USER_HEADER` | `Tailscale-User-Login` | |
 | `TSFLOW_ACCESS_NAME_HEADER` | `Tailscale-User-Name` | |
 | `TSFLOW_ACCESS_CAPABILITY_HEADER` | `Tailscale-App-Capabilities` | |
 | `TSFLOW_ACCESS_GROUPS_HEADER` | - | Needs a group grant map. |
-| `TSFLOW_ACCESS_GROUP_GRANTS` | - | JSON map of group or login to grant. |
+| `TSFLOW_ACCESS_GROUP_GRANTS` | - | JSON map of group to grant. With extended grants a key can also be a login, a `tag:`, or `*` for every identified person. |
 | `TSFLOW_ACCESS_GROUP_GRANTS_FILE` | - | Same map from a file. Don't set both. |
+| `TSFLOW_ACCESS_EXTENDED_GRANTS` | `false` | `true` turns on login, `tag:` and `*` grant keys and plane-scoped grants, and lets data routes pick a viewer's only granted tailnet. |
+| `TSFLOW_ACCESS_PLANE_HEADER` | - | Header naming the plane a request came through. A grant with `"plane"` matches only that plane, and one without matches only requests with no plane. Needs extended grants and `TSFLOW_ACCESS_LOCAL_WHOIS=off`. |
 | `TSFLOW_ACCESS_LOCAL_WHOIS` | `auto` | `auto`, `off`, or `require`. Header mode only. |
 | `TSFLOW_ACCESS_TAILSCALED_SOCKET` | tailscaled default | Setting it makes the socket required. |
 | `TSFLOW_ACCESS_AUTOSCOPE` | `off` | `user` or `groups` preselects the viewer's devices. |
