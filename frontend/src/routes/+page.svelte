@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
+	import { focusesSearch } from '#lib/utils/search-keys';
 	import { get } from 'svelte/store';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -202,9 +203,20 @@
 	// Keyboard shortcuts
 	let showShortcuts = $state(false);
 
+	async function focusSearch() {
+		if (compact ? !$uiStore.mobileDrawerOpen : !$uiStore.showFilterPanel) {
+			uiStore.toggleFilters();
+			await tick();
+		}
+		// The desktop sidebar stays in the page, hidden, behind the mobile drawer.
+		const input = [...document.querySelectorAll<HTMLInputElement>('#search-input')].find((el) => el.offsetParent !== null);
+		input?.focus();
+		input?.select();
+	}
+
 	function handleKeydown(e: KeyboardEvent) {
 		// Ignore when typing in inputs
-		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
 
 		if (e.key === 'Escape') {
 			if (showShortcuts) {
@@ -216,6 +228,9 @@
 			} else {
 				uiStore.clearSelection();
 			}
+		} else if (focusesSearch(e) && !$flowsDisabled) {
+			e.preventDefault();
+			void focusSearch();
 		} else if (e.key === '?' && !e.metaKey && !e.ctrlKey) {
 			showShortcuts = !showShortcuts;
 		} else if (e.key === 'f' && !e.metaKey && !e.ctrlKey) {
@@ -232,6 +247,7 @@
 		{ key: 't − / t z', desc: 'Zoom the range out' },
 		{ key: 't +', desc: 'Zoom the range in' },
 		{ key: 't c', desc: 'Copy a link to this view' },
+		{ key: '/', desc: 'Search' },
 		{ key: 'F', desc: 'Toggle filters' },
 		{ key: 'L', desc: 'Toggle log viewer' },
 		{ key: 'Esc', desc: 'Clear selection' },

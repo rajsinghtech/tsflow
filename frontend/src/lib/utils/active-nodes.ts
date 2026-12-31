@@ -49,3 +49,11 @@ export const HEADER_STAT_PLACEHOLDER = '—';
 export function headerStat<T>(loaded: boolean, value: T, format: (value: T) => string = String): string {
 	return loaded ? format(value) : HEADER_STAT_PLACEHOLDER;
 }
+
+// Whether the header counts from the graph. On Traffic it always does once
+// the graph has loaded, so a filter that empties it reads zero instead of
+// falling back to totals left over from Analytics.
+export function headerUsesNetwork(path: string, hasNetworkData: boolean, networkLoaded: boolean, statsReady: boolean): boolean {
+	if (path === '/' && networkLoaded) return true;
+	return !statsReady && hasNetworkData;
+}

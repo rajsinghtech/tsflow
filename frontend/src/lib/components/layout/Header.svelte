@@ -4,6 +4,7 @@
 	import TailnetSwitcher from './TailnetSwitcher.svelte';
 	import UnknownTailnetWarning from './UnknownTailnetWarning.svelte';
 	import { flowsDisabled } from '#lib/stores/flows-off';
+	import { networkLoaded } from '#lib/stores/network-store';
 	import { bootstrapRangeFromLocation } from '#lib/stores/time-range-history';
 	import TimeControls from '#lib/components/timeline/TimeControls.svelte';
 	import { ensureTailnetQuery, hrefWithTailnet } from '#lib/services/tailnet-query';
@@ -12,7 +13,7 @@
 	import { page } from '$app/state';
 	import { uiStore, networkStats, filteredNodes, lastUpdated, themeStore, statsSummary, viewerStore, auditAllowed } from '#lib/stores';
 	import { policyGraph } from '#lib/stores/policy-store';
-	import { formatBytes, formatDuration, averageBytesPerNode, headerLinkLabel, headerNodeCount, headerShowsStats, headerStat } from '#lib/utils';
+	import { formatBytes, formatDuration, averageBytesPerNode, headerLinkLabel, headerNodeCount, headerShowsStats, headerStat, headerUsesNetwork } from '#lib/utils';
 	import type { ThemeMode } from '#lib/stores';
 
 	// About flyout state
@@ -86,10 +87,12 @@
 	const hasNetworkData = $derived($networkStats.totalNodes > 0);
 	const showStats = $derived(headerShowsStats(currentPath, hasNetworkData));
 	const analyticsStatsReady = $derived(currentPath === '/analytics' && $statsSummary !== null);
-	const useNetworkStats = $derived(!analyticsStatsReady && hasNetworkData);
+	const useNetworkStats = $derived(headerUsesNetwork(currentPath, hasNetworkData, $networkLoaded, analyticsStatsReady));
 
 	const displayNodes = $derived(
-		headerNodeCount($networkStats.totalNodes, $statsSummary?.totalNodes, $statsSummary !== null, useNetworkStats)
+		useNetworkStats
+			? $networkStats.totalNodes
+			: headerNodeCount($networkStats.totalNodes, $statsSummary?.totalNodes, $statsSummary !== null, useNetworkStats)
 	);
 	const displayFlows = $derived(useNetworkStats ? $networkStats.totalConnections : ($statsSummary?.totalFlows ?? 0));
 	const displayBytes = $derived.by(() => {
@@ -105,7 +108,7 @@
 
 	// Nothing has loaded yet for this window, e.g. the Policy page opened
 	// directly. The totals are unknown, not zero.
-	const statsLoaded = $derived($lastUpdated !== null || $statsSummary !== null);
+	const statsLoaded = $derived(isTrafficPage ? $networkLoaded : $lastUpdated !== null || $statsSummary !== null);
 
 	const peakNode = $derived.by(() => {
 		if ($filteredNodes.length === 0) return null;
@@ -249,7 +252,7 @@
 					<Network class="h-4 w-4 text-muted-foreground" />
 					<div class="text-sm">
 						<span class="font-semibold">{headerStat(statsLoaded, displayNodes)}</span>
-						<span class="text-muted-foreground"> {hasNetworkData ? 'nodes' : 'devices'}</span>
+						<span class="text-muted-foreground"> {useNetworkStats ? 'nodes' : 'devices'}</span>
 					</div>
 				</div>
 
@@ -296,7 +299,7 @@
 		<div class="hidden items-center gap-3 md:flex lg:hidden">
 			<div class="text-xs">
 				<span class="font-semibold">{headerStat(statsLoaded, displayNodes)}</span>
-				<span class="text-muted-foreground"> {hasNetworkData ? 'nodes' : 'devices'}</span>
+				<span class="text-muted-foreground"> {useNetworkStats ? 'nodes' : 'devices'}</span>
 			</div>
 			<div class="text-xs">
 				<span class="font-semibold text-primary">{headerStat(statsLoaded, displayBytes, formatBytes)}</span>

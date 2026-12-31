@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NetworkLog, TrafficEntry } from '#lib/types';
-import { filterRows, flattenLogs, nodeKeys, rowCountLabel, sortRows, summarizeRows } from './log-rows';
+import { filterRows, flattenLogs, nodeKeys, portSummary, rowCountLabel, sortRows, summarizeRows } from './log-rows';
 
 function entry(src: string, dst: string, txBytes: number, extra: Partial<TrafficEntry> = {}): TrafficEntry {
 	return { proto: 6, src, dst, txBytes, rxBytes: 0, txPkts: 1, ...extra };
@@ -60,5 +60,17 @@ describe('log rows', () => {
 	it('labels the count as shown of total', () => {
 		expect(rowCountLabel(3, 3)).toBe('3 of 3 entries');
 		expect(rowCountLabel(1, 1)).toBe('1 of 1 entry');
+	});
+});
+
+describe('portSummary', () => {
+	it('shortens the port list for the table', () => {
+		const ports = [1, 2, 3, 4, 5].map((port) => ({ port, proto: 6, bytes: 10 - port }));
+		expect(portSummary(ports).short).toBe('1, 2, 3 +2');
+		expect(portSummary([]).short).toBe('');
+	});
+
+	it('keeps the protocol number of uncommon protocols', () => {
+		expect(portSummary([{ port: 9, proto: 132, bytes: 1 }]).full).toBe('132/9');
 	});
 });

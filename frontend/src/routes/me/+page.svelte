@@ -15,6 +15,8 @@
 	import { selectedTailnetId } from '#lib/stores/tailnet-store';
 	import { tailscaleService } from '#lib/services';
 	import { formatBytes } from '#lib/utils';
+	import { deviceLink } from '#lib/utils/investigation-url';
+	import { trafficSearchFor } from '#lib/analytics/rank-query';
 
 	interface ViewerDevice {
 		nodeId: string;
@@ -190,7 +192,12 @@
 						<ul class="divide-y divide-border/60 text-sm">
 							{#each peers as peer}
 								<li class="flex items-center justify-between py-1">
-									<span class="truncate">{peer.hostname || peer.peerId}</span>
+									<button
+											type="button"
+											class="truncate text-left hover:underline"
+											title="Open on the traffic graph"
+											onclick={() => goto(deviceLink(window.location.search, peer.peerId, trafficSearchFor(peer.hostname, peer.peerId)))}
+										>{peer.hostname || peer.peerId}</button>
 									<span class="tabular-nums text-muted-foreground">{formatBytes(peer.totalBytes)}</span>
 								</li>
 							{/each}

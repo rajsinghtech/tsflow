@@ -161,3 +161,27 @@ export function summarizeRows(rows: readonly LogRow[]): { count: number; totalTx
 export function rowCountLabel(shown: number, total: number): string {
 	return `${shown.toLocaleString()} of ${total.toLocaleString()} ${total === 1 ? 'entry' : 'entries'}`;
 }
+
+// portList merges both directions into "tcp/443 tcp/22", busiest first.
+function portList(ports: readonly PortStat[]): string {
+	const totals = new Map<string, number>();
+	for (const stat of ports) {
+		if (stat.port <= 0) continue;
+		const name = getProtocolName(stat.proto);
+		const key = `${name === 'other' ? stat.proto : name}/${stat.port}`;
+		totals.set(key, (totals.get(key) ?? 0) + (stat.bytes || 0));
+	}
+	return [...totals.entries()]
+		.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+		.map(([key]) => key)
+		.join(' ');
+}
+
+// portSummary is the table's short form: the busiest ports, then a count.
+export function portSummary(ports: readonly PortStat[], max = 3): { short: string; full: string } {
+	const full = portList(ports);
+	if (!full) return { short: '', full };
+	const all = [...new Set(full.split(' ').map((entry) => entry.slice(entry.indexOf('/') + 1)))];
+	const short = all.slice(0, max).join(', ') + (all.length > max ? ` +${all.length - max}` : '');
+	return { short, full };
+}

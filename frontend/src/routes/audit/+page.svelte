@@ -118,7 +118,8 @@
 
 	function writeUrl() {
 		const params = new URLSearchParams();
-		const tailnet = page.url.searchParams.get('tailnet');
+		// page.url keeps the tailnet from page load after a switch.
+		const tailnet = $selectedTailnetId ?? page.url.searchParams.get('tailnet');
 		if (tailnet) params.set('tailnet', tailnet);
 		if (q.trim()) params.set('q', q.trim());
 		if (actor.trim()) params.set('actor', actor.trim());

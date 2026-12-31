@@ -10,7 +10,7 @@
 	import { parsePortQuery } from '#lib/utils/search-query';
 	import { hasDeviceScope } from '#lib/utils/device-scope';
 	import { ariaSort } from './log-sort';
-	import { MAX_VISIBLE_ROWS, filterRows, flattenLogs, nodeKeys, rowCountLabel, sortRows, summarizeRows, type LogRow, type SortField } from './log-rows';
+	import { MAX_VISIBLE_ROWS, filterRows, flattenLogs, nodeKeys, portSummary, rowCountLabel, sortRows, summarizeRows, type LogRow, type SortField } from './log-rows';
 
 	// Rows are totals over the selected window, so every row carries the
 	// window end rather than the time the traffic happened.
@@ -240,6 +240,9 @@
 				{#if $filterStore.trafficTypes.length > 0}
 					<span class="text-primary"> · Filtered: {$filterStore.trafficTypes.join(', ')}</span>
 				{/if}
+				{#if $uiStore.selectedNodeId || $uiStore.selectedEdgeId}
+					<span> · <button type="button" class="text-primary underline-offset-2 hover:underline" onclick={() => uiStore.clearSelection()}>Clear selection</button></span>
+				{/if}
 			</p>
 		</div>
 		<div class="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
@@ -277,6 +280,7 @@
 					<th class="px-2 py-1.5 font-medium" title={TIME_HEADER_TITLE} aria-sort={ariaSort('logged', sortField, sortDir)}>{@render sortButton('logged', 'Window end')}</th>
 					<th class="px-2 py-1.5 font-medium" aria-sort={ariaSort('trafficType', sortField, sortDir)}>{@render sortButton('trafficType', 'Type')}</th>
 					<th class="px-2 py-1.5 font-medium">Flow</th>
+					<th class="px-2 py-1.5 font-medium" title="Service ports seen on this connection, busiest first">Ports</th>
 					<th class="px-2 py-1.5 font-medium" aria-sort={ariaSort('protocol', sortField, sortDir)}>{@render sortButton('protocol', 'Proto')}</th>
 					<th class="px-2 py-1.5 font-medium text-right" aria-sort={ariaSort('txBytes', sortField, sortDir)}>{@render sortButton('txBytes', 'TX')}</th>
 					<th class="px-2 py-1.5 font-medium text-right" aria-sort={ariaSort('rxBytes', sortField, sortDir)}>{@render sortButton('rxBytes', 'RX')}</th>
@@ -286,6 +290,7 @@
 				{#each visibleRows as entry}
 					{@const srcResolved = resolveIP(entry.src)}
 					{@const dstResolved = resolveIP(entry.dst)}
+					{@const ports = portSummary(entry.ports)}
 					<tr
 						class="cursor-pointer border-b border-border/50 hover:bg-secondary/50"
 						onclick={() => handleLogClick(entry)}
@@ -321,6 +326,7 @@
 								</span>
 							</div>
 						</td>
+						<td class="px-2 py-1 font-mono whitespace-nowrap text-muted-foreground pointer-coarse:py-3" title={ports.full}>{ports.short}</td>
 						<td class="px-2 py-1 pointer-coarse:py-3">
 							<span class="font-mono">{entry.protocol}</span>
 						</td>
@@ -345,7 +351,7 @@
 							<span class="h-1.5 w-1.5 rounded-full bg-current"></span>
 							{capitalizeFirst(entry.trafficType)}
 						</span>
-						<span class="font-mono text-[10px] text-muted-foreground">{entry.protocol}</span>
+						<span class="font-mono text-[10px] text-muted-foreground">{entry.protocol} {portSummary(entry.ports).short}</span>
 					</div>
 					<div class="mt-1 flex items-center gap-1 text-xs">
 						<span class="truncate">

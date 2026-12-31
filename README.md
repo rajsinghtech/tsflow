@@ -79,6 +79,8 @@ The Traffic search box takes a device name, IP, tag or login, plus `tag:`, `ip:`
 - A CIDR, such as `10.20.0.0/24` or `fd7a:115c:a1e0::/48`, bare or after `ip:`.
 - `port:443`, `port:80,443` or `port:8000-8100`, which keeps the connections that used one of those service ports. Byte totals still cover all traffic on each matching connection. Only the 20 busiest ports of a connection are kept.
 
+Press `/` to jump to the search box and `Esc` to clear it. When nothing matches, the graph says so and offers any switched-off traffic type that has a match.
+
 The address bar follows the search (`q`), the selected device (`device`) or connection (`edge`), and the traffic types (`types=virtual,subnet`), next to the tailnet and time range. **Copy link** (`t` then `c`) copies all of it. `device` also accepts an address or a unique hostname. Traffic types from a link apply to that visit and don't replace the recipient's saved choice.
 
 ## Configuration
