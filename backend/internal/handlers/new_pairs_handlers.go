@@ -62,6 +62,7 @@ func (h *Handlers) GetNewPairs(c *gin.Context) {
 		query.User = scope.login
 		query.ExactUser = true
 	}
+	query.Aliases = newPairAliases(tn.poller)
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), DefaultQueryTimeout)
 	defer cancel()
@@ -78,6 +79,7 @@ func (h *Handlers) GetNewPairs(c *gin.Context) {
 	if pairs == nil {
 		pairs = []database.NewPair{}
 	}
+	pairs = h.resolveNewPairs(tn.poller, query.Aliases, pairs)
 	labelNewPairs(pairs)
 	c.JSON(http.StatusOK, gin.H{
 		"pairs": pairs,
