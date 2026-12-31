@@ -36,6 +36,11 @@ type NewPair struct {
 // Lookback <= 0 selects NewPairDefaultLookback. An empty TrafficTypes list
 // leaves out physical rows.
 type NewPairQuery struct {
+	// Aliases maps alternate stored ids, such as a device's address, to the
+	// device's canonical id. A pair the lookback holds under another id of
+	// the same devices is then not new.
+	Aliases map[string]string
+
 	Lookback     time.Duration
 	Limit        int
 	Offset       int
@@ -154,6 +159,13 @@ func (s *SQLiteStore) ListNewPairs(ctx context.Context, tailnetID string, start,
 		)`, priorSource)
 		args = append(args, priorArgs...)
 	}
+	repeats, err := aliasRepeats(ctx, tx, tailnetID, windowPlan, priorPlan, clause, typeArgs, query.Aliases)
+	if err != nil {
+		return nil, false, err
+	}
+	skipSQL, skipArgs := excludePairsSQL(repeats)
+	priorSQL += skipSQL
+	args = append(args, skipArgs...)
 	statement := fmt.Sprintf(newPairSQL, windowSource, priorSQL)
 	args = append(args, limit+1, query.Offset, tailnetID, tailnetID)
 	rows, err := tx.QueryContext(ctx, statement, args...)
