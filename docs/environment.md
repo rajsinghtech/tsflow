@@ -88,7 +88,7 @@ Off unless you set it. See [Internal access control](../README.md#internal-acces
 | `TSFLOW_GRAPH_CACHE_MB` | `256` | Cache of closed hours for the graph. `0` turns it off. |
 | `TSFLOW_SQLITE_CACHE_MB` | `1024` | SQLite page cache of the writer connection. Read connections keep about 40 MiB each. |
 | `TSFLOW_SQLITE_MMAP_MB` | `1024` | SQLite `mmap_size` for every connection. `0` turns mmap off. |
-| `TSFLOW_RETENTION` | `720h` (API), off (S3, GCS) | `0` turns cleanup off. |
+| `TSFLOW_RETENTION` | `720h` (API), off (S3, GCS) | `0` turns cleanup off. Logs and objects older than this are not imported. |
 
 ## Configuration audit logs
 
@@ -126,7 +126,7 @@ Off unless `TSFLOW_AUDIT_ENABLED` is true. See [audit-logs.md](audit-logs.md).
 | `TSFLOW_S3_SECRET_ACCESS_KEY` | - | |
 | `TSFLOW_S3_PATH_STYLE` | `true`, `false` with `aws_default` | Path-style bucket addressing. |
 | `TSFLOW_S3_LOOKBACK` | `15m` | Listing overlap for late objects. |
-| `TSFLOW_S3_MAX_OBJECTS_PER_POLL` | `500` | With a larger backlog, half goes to the newest objects and half to the oldest. |
+| `TSFLOW_S3_MAX_OBJECTS_PER_POLL` | `500` | With a larger backlog, at least half goes to the newest objects, enough to cover those that arrived since the last poll, and the rest to the oldest. The next batch starts right away, one tailnet at a time. |
 | `TSFLOW_S3_ROLE_ARN` | - | Role to assume. Needs `TSFLOW_S3_AUTH=aws_default`. |
 | `TSFLOW_S3_WEB_IDENTITY_TOKEN_FILE` | - | OIDC token file used to assume that role. |
 

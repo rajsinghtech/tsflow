@@ -202,6 +202,10 @@ type PollResults struct {
 	NodeBandwidth []NodeBandwidth
 	TrafficStats  []TrafficStats
 	PollEnd       time.Time
+
+	// OlderMetadata marks NodeMetadata from an object older than one already
+	// ingested. It then only fills in what is missing.
+	OlderMetadata bool
 }
 
 // ObjectIngestResult records aggregates produced by one immutable object-store log object.
@@ -216,6 +220,10 @@ type ObjectIngestResult struct {
 	NodeBandwidth []NodeBandwidth
 	TrafficStats  []TrafficStats
 	PollEnd       time.Time
+
+	// OlderMetadata marks NodeMetadata from an object older than one already
+	// ingested. It then only fills in what is missing.
+	OlderMetadata bool
 }
 
 // NodeMetadata stores node identities embedded in exported flow-log objects.

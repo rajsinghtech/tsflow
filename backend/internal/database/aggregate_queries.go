@@ -147,8 +147,12 @@ func (s *SQLiteStore) commitObjectIngest(ctx context.Context, tailnetID string, 
 	if err != nil {
 		return fmt.Errorf("failed to determine whether object was newly ingested: %w", err)
 	}
+	upsertMetadata := upsertNodeMetadataTx
+	if result.OlderMetadata {
+		upsertMetadata = fillNodeMetadataTx
+	}
 	if rows == 0 {
-		if err := upsertNodeMetadataTx(ctx, tx, tailnetID, result.NodeMetadata); err != nil {
+		if err := upsertMetadata(ctx, tx, tailnetID, result.NodeMetadata); err != nil {
 			return err
 		}
 		if err := recordObjectMetadataTx(ctx, tx, tailnetID, result.Key, nodeMetadataIDs(result.NodeMetadata)); err != nil {
@@ -157,7 +161,7 @@ func (s *SQLiteStore) commitObjectIngest(ctx context.Context, tailnetID string, 
 		return s.commitWrite(tx, tailnetID)
 	}
 
-	if err := upsertNodeMetadataTx(ctx, tx, tailnetID, result.NodeMetadata); err != nil {
+	if err := upsertMetadata(ctx, tx, tailnetID, result.NodeMetadata); err != nil {
 		return err
 	}
 	if err := recordObjectMetadataTx(ctx, tx, tailnetID, result.Key, nodeMetadataIDs(result.NodeMetadata)); err != nil {

@@ -88,6 +88,11 @@ type Poller struct {
 	// or object. It runs on the poll goroutine after the commit.
 	ingestObserver func([]database.NodePairAggregate, []database.TrafficStats)
 
+	// catchUp and catchUpSlots pace extra polls while an object-store
+	// backlog is pending. The registry shares catchUpSlots across tailnets.
+	catchUp      catchUpState
+	catchUpSlots chan struct{}
+
 	// Device identities last written to node_metadata, by id, so a device
 	// refresh only writes rows that changed. See persistDeviceIdentities.
 	storedIdentities   map[string]string
@@ -323,6 +328,8 @@ func (p *Poller) run(ctx context.Context, stopChan <-chan struct{}, doneChan cha
 				}
 			}
 			p.pollAndRecord(ctx, "Triggered poll")
+		case p.catchUpSlot() <- struct{}{}:
+			p.pollCatchUp(func() { p.pollAndRecord(ctx, "Catch-up poll") })
 		case <-pollTicker.C:
 			// Refresh device cache if stale
 			if p.canRefreshDeviceCache() && p.deviceCache.NeedsRefresh(p.config.DeviceCacheRefresh) {
@@ -516,6 +523,7 @@ func (p *Poller) persistDeviceIdentities(ctx context.Context, devices []Device, 
 const maxPollChunk = 30 * time.Minute
 
 func (p *Poller) poll(ctx context.Context) error {
+	p.catchUp.wanted = false
 	// Get last poll state
 	pollState, err := p.store.GetPollState(ctx, p.tailnetIDOrDefault())
 	if err != nil {
@@ -543,13 +551,7 @@ func (p *Poller) poll(ctx context.Context) error {
 		start = pollState.LastPollEnd
 	}
 
-	if p.objectStore != nil {
-		// Objects ingested before a restart hold flows logged up to about
-		// now, so only buckets after this poll are fully in the cache.
-		p.rollingCache.CoverFrom(end)
-		return p.pollObjectStore(ctx, start, end)
-	}
-	// Never fetch API logs older than retention. After a long outage the cursor
+	// Never fetch logs older than retention. After a long outage the cursor
 	// can be days or weeks back; those rows would be deleted by the next
 	// cleanup, and fetching them first holds up fresh data for a long time.
 	if p.config.Retention > 0 {
@@ -558,6 +560,13 @@ func (p *Poller) poll(ctx context.Context) error {
 				start.Format(time.RFC3339), p.config.Retention, oldest.Format(time.RFC3339))
 			start = oldest
 		}
+	}
+
+	if p.objectStore != nil {
+		// Objects ingested before a restart hold flows logged up to about
+		// now, so only buckets after this poll are fully in the cache.
+		p.rollingCache.CoverFrom(end)
+		return p.pollObjectStore(ctx, start, end)
 	}
 
 	// Everything from the cursor on is written by this process, so it also
@@ -588,6 +597,7 @@ func (p *Poller) pollObjectStore(ctx context.Context, start, end time.Time) erro
 	// range when a poll only encounters objects already seen.
 	if !lastProcessed.IsZero() {
 		if err := p.store.UpdatePollState(ctx, p.tailnetIDOrDefault(), lastProcessed); err != nil {
+			p.catchUp.wanted = false
 			return err
 		}
 	}

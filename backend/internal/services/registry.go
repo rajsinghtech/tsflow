@@ -128,6 +128,7 @@ func newRegistry(ctx context.Context, specs []config.TailnetSpec, store database
 
 		isolate: isolate,
 	}
+	catchUpSlots := make(chan struct{}, maxConcurrentCatchUps)
 	for _, spec := range specs {
 		if spec.ID == "" {
 			return nil, fmt.Errorf("tailnet id is required")
@@ -157,6 +158,7 @@ func newRegistry(ctx context.Context, specs []config.TailnetSpec, store database
 			return nil, fmt.Errorf("tailnet %q is missing an API URL", spec.ID)
 		}
 		poller := NewPoller(service, store, pollerCfg)
+		poller.catchUpSlots = catchUpSlots
 		if pollerCfg.FlowBackend == config.FlowBackendS3 || pollerCfg.FlowBackend == config.FlowBackendGCS {
 			source, err := NewObjectStoreSource(ctx, pollerCfg.ObjectStore)
 			if err != nil {
