@@ -4,6 +4,7 @@
 	import type { TrafficType } from '#lib/types';
 	import { deviceScopeLabel, hasDeviceScope } from '#lib/utils/device-scope';
 	import { parsePortQuery } from '#lib/utils/search-query';
+	import { searchEscape } from '#lib/utils/search-keys';
 
 	// Traffic type options including exit node traffic
 	const trafficTypes: { value: TrafficType; label: string; defaultOn: boolean }[] = [
@@ -92,6 +93,14 @@
 				class="w-full rounded-md border border-input bg-background py-2 pl-3 pr-8 text-sm pointer-coarse:min-h-11 pointer-coarse:pr-11 pointer-coarse:text-base"
 				value={$filterStore.search}
 				oninput={(e) => filterStore.setSearch(e.currentTarget.value)}
+				onkeydown={(e) => {
+					if (e.key !== 'Escape') return;
+					if (searchEscape(e.currentTarget.value) === 'clear') filterStore.restoreSearch('');
+					else e.currentTarget.blur();
+				}}
+				autocomplete="off"
+				spellcheck="false"
+				aria-keyshortcuts="/"
 			/>
 			{#if $filterStore.search}
 				<button

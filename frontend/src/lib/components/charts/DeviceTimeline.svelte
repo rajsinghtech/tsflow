@@ -1,10 +1,13 @@
 <script lang="ts">
-	import { Loader2 } from 'lucide-svelte';
+	import { Loader2, X } from 'lucide-svelte';
+	import { goto } from '$app/navigation';
+	import { resolveLinkedNode, deviceLink, storedNodeId } from '#lib/utils/investigation-url';
+	import { trafficSearchFor } from '#lib/analytics/rank-query';
 	import { queryTimeWindow } from '#lib/stores/data-source-store';
 	import { filterStore } from '#lib/stores/filter-store';
 	import { uiStore } from '#lib/stores/ui-store';
-	import { filteredNodes, processedNetwork, records, services } from '#lib/stores/network-store';
-	import { storedNodeId } from '#lib/utils/investigation-url';
+	import { devices, filteredNodes, processedNetwork, records, searchMatchedNodeIds, services } from '#lib/stores/network-store';
+	import { parsePortQuery } from '#lib/utils/search-query';
 	import { tailscaleService } from '#lib/services';
 	import { columnGap, selectedDeviceId, timelineColumns, type TimelineColumn } from '#lib/analytics/device-timeline';
 	import { formatBytes } from '#lib/utils';
@@ -42,6 +45,26 @@
 		const id = selectedDeviceId(null, selected, known) ?? selected;
 		return storedNodeId(id, { services: $services, records: $records });
 	});
+
+	// Follow a peer: select it on this graph, or open the graph from Me.
+	function openPeer(peer: PeerRow) {
+		const search = trafficSearchFor(peer.hostname, peer.peerId);
+		if (scoped) {
+			void goto(deviceLink(window.location.search, peer.peerId, search));
+			return;
+		}
+		const id =
+			resolveLinkedNode([...$filteredNodes, ...$processedNetwork.nodes], peer.peerId, {
+				devices: $devices,
+				services: $services,
+				records: $records
+			}) ?? peer.peerId;
+		// Move the search to the peer so the graph shows all its connections,
+		// unless the peer already matches or the search filters by port.
+		const current = $filterStore.search.trim();
+		if (current && !parsePortQuery(current) && !$searchMatchedNodeIds.has(id)) filterStore.restoreSearch(search);
+		uiStore.selectNode(id);
+	}
 
 	const maxTotal = $derived(columns.reduce((max, column) => Math.max(max, column.total), 0));
 
@@ -124,6 +147,17 @@
 								Audit history
 							</a>
 						{/if}
+						{#if !nodeId}
+							<button
+								type="button"
+								class="flex h-6 w-6 items-center justify-center self-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground pointer-coarse:h-11 pointer-coarse:w-11"
+								aria-label="Clear selection"
+								title="Clear selection (Esc)"
+								onclick={() => uiStore.clearSelection()}
+							>
+								<X class="h-4 w-4" />
+							</button>
+						{/if}
 					</span>
 				</div>
 				{#if error}
@@ -191,9 +225,16 @@
 				{:else}
 					<ul class="divide-y divide-border/60 text-xs">
 						{#each peers as peer}
-							<li class="flex items-center justify-between gap-3 py-0.5">
-								<span class="truncate">{peer.hostname || peer.peerId}</span>
-								<span class="shrink-0 tabular-nums text-muted-foreground">{formatBytes(peer.totalBytes)}</span>
+							<li>
+								<button
+									type="button"
+									class="group flex w-full items-center justify-between gap-3 py-0.5 text-left hover:bg-secondary/50 pointer-coarse:min-h-11"
+									title={`Show ${peer.hostname || peer.peerId} on the traffic graph`}
+									onclick={() => openPeer(peer)}
+								>
+									<span class="truncate group-hover:underline">{peer.hostname || peer.peerId}</span>
+									<span class="shrink-0 tabular-nums text-muted-foreground">{formatBytes(peer.totalBytes)}</span>
+								</button>
 							</li>
 						{/each}
 					</ul>

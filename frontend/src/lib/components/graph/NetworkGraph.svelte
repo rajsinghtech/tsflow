@@ -3,6 +3,7 @@
 	import { usesFullGraph } from '#lib/graph/threshold';
 	import FullNetworkGraph from './FullNetworkGraph.svelte';
 	import LargeNetworkGraph from './LargeNetworkGraph.svelte';
+	import NoMatches from './NoMatches.svelte';
 
 	interface Props {
 		nodes: NetworkNode[];
@@ -12,7 +13,10 @@
 	let { nodes, edges }: Props = $props();
 </script>
 
-{#if usesFullGraph(nodes.length)}
+<!-- The graphs keep their last layout for an empty list. -->
+{#if nodes.length === 0}
+	<NoMatches />
+{:else if usesFullGraph(nodes.length)}
 	<FullNetworkGraph {nodes} {edges} />
 {:else}
 	<LargeNetworkGraph {nodes} {edges} />

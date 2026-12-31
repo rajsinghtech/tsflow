@@ -16,6 +16,8 @@ import { createLiveRefresh } from './live-refresh';
 
 // Last updated timestamp
 export const lastUpdated = writable<Date | null>(null);
+// Whether the graph itself has loaded. Analytics stats set lastUpdated too.
+export const networkLoaded = writable(false);
 
 // Raw data stores
 export const devices = writable<Device[]>([]);
@@ -257,6 +259,7 @@ export function clearNetworkData() {
 	services.set({});
 	records.set({});
 	lastUpdated.set(null);
+	networkLoaded.set(false);
 	uiStore.setError(null);
 }
 
@@ -320,6 +323,7 @@ export async function loadNetworkData(currentAttempt = 0) {
 		}
 	} finally {
 		if (!signal.aborted) {
+			if (!get(uiStore).error) networkLoaded.set(true);
 			uiStore.setLoading(false);
 		}
 	}
