@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rajsinghtech/tsflow/backend/internal/database"
+	"github.com/rajsinghtech/tsflow/backend/internal/handlers"
 	"github.com/rajsinghtech/tsflow/backend/internal/services"
 )
 
@@ -215,5 +216,47 @@ func TestDeviceTimelineKeepsHourlyBucketsPastTwoDays(t *testing.T) {
 	}
 	if got.BucketSeconds != 3600 || len(got.Buckets) != 16 || got.Buckets[1].TxBytes != 10 {
 		t.Fatalf("timeline = %+v", got)
+	}
+}
+
+// coarseStore answers with hourly buckets from its coarsenAt-th read on,
+// as a store does for data kept only per hour.
+type coarseStore struct {
+	database.Store
+	reads, coarsenAt int
+	asked            []int64
+}
+
+func (c *coarseStore) GetNodeBandwidthBucketed(ctx context.Context, tailnet string, start, end time.Time, id string, types []string, size int64) ([]database.BandwidthBucket, int64, error) {
+	c.reads++
+	c.asked = append(c.asked, size)
+	if c.reads >= c.coarsenAt {
+		size = max(size, 3600)
+	}
+	return c.Store.GetNodeBandwidthBucketed(ctx, tailnet, start, end, id, types, size)
+}
+
+func TestDeviceTimelineReportsBucketSizeUsed(t *testing.T) {
+	_, store, poller := setupMCP(t)
+	seedPair(t, store, database.DefaultTailnetID, lookupBase, "ada", "bob", "virtual", 10)
+	seedPair(t, store, database.DefaultTailnetID, lookupBase.Add(5*time.Minute), "ada", "bob", "subnet", 7)
+	start, end := lookupWindow()
+	for _, at := range []int{1, 2} {
+		coarse := &coarseStore{Store: store, coarsenAt: at}
+		svc := New(handlers.NewHandlers(nil, coarse, poller, "test"), "test")
+		got, err := svc.deviceTimeline(context.Background(), Viewer{}, timelineIn{Device: "ada", Start: start, End: end})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.BucketSeconds != 3600 || len(got.Buckets) != 1 || got.Buckets[0].TxBytes != 17 {
+			t.Fatalf("coarsened at read %d: %+v", at, got)
+		}
+		if coarse.asked[len(coarse.asked)-1] != 3600 {
+			t.Fatalf("later reads asked for %v", coarse.asked)
+		}
+		empty, err := svc.deviceTimeline(context.Background(), Viewer{}, timelineIn{Device: "10.9.9.9", Start: start, End: end})
+		if err != nil || empty.BucketSeconds != 3600 {
+			t.Fatalf("empty timeline = %+v err %v", empty, err)
+		}
 	}
 }

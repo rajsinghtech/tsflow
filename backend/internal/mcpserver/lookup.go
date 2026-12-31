@@ -267,3 +267,35 @@ func portsDroppedAtIngest(protocols []protocolOut, ports []portOut) bool {
 	}
 	return total > kept
 }
+
+type timelinePart struct {
+	trafficType string
+	rows        []database.BandwidthBucket
+}
+
+// timelineSeries reads each id's series per traffic type and returns the
+// bucket size the store used. The store may answer with coarser buckets
+// than asked. If that changes between reads, all are read again at the
+// coarser size so one result never mixes sizes.
+func (s *Service) timelineSeries(ctx context.Context, tailnet string, ids, types []string, start, end time.Time, size int64) ([]timelinePart, int64, error) {
+	for {
+		var parts []timelinePart
+		mixed := false
+		for _, typ := range types {
+			for _, id := range ids {
+				rows, used, err := s.h.Store().GetNodeBandwidthBucketed(ctx, tailnet, start, end, id, []string{typ}, size)
+				if err != nil {
+					return nil, 0, err
+				}
+				if used > size {
+					size = used
+					mixed = len(parts) > 0
+				}
+				parts = append(parts, timelinePart{typ, rows})
+			}
+		}
+		if !mixed {
+			return parts, size, nil
+		}
+	}
+}

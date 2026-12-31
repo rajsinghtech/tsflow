@@ -344,11 +344,18 @@ type ReadStore interface {
 	// DistinctPairsTouching is DistinctPairs limited to pairs with either
 	// end in nodeIDs.
 	DistinctPairsTouching(ctx context.Context, tailnetID string, nodeIDs []string, start, end time.Time, trafficTypes []string) ([][2]string, error)
+	// QueryFlows aggregates the pairs matching a filter. The bool is true
+	// when q.Limit cut rows off.
+	QueryFlows(ctx context.Context, tailnetID string, start, end time.Time, q FlowQuery) ([]NodePairAggregate, bool, error)
+	// ScanPortFlows streams the traffic on q.Port in each matching row.
+	ScanPortFlows(ctx context.Context, tailnetID string, start, end time.Time, q FlowQuery, fn func(src, dst string, tx, rx, flows int64) error) error
+	// HasFlows reports whether any stored row in the window matches q.
+	HasFlows(ctx context.Context, tailnetID string, start, end time.Time, q FlowQuery) (bool, error)
 	// HasNodeID reports whether any stored pair has nodeID as an end.
 	HasNodeID(ctx context.Context, tailnetID, nodeID string) (bool, error)
 	// GetNodeBandwidthBucketed is GetNodeBandwidthByTrafficTypes with a
-	// chosen bucket size in seconds.
-	GetNodeBandwidthBucketed(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string, bucketSeconds int64) ([]BandwidthBucket, error)
+	// chosen bucket size in seconds. It also returns the size used.
+	GetNodeBandwidthBucketed(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string, bucketSeconds int64) ([]BandwidthBucket, int64, error)
 	GetNodeMetadata(ctx context.Context, tailnetID string) ([]NodeMetadata, error)
 	GetPollState(ctx context.Context, tailnetID string) (*PollState, error)
 	GetDataRange(ctx context.Context, tailnetID string) (*DataRange, error)
