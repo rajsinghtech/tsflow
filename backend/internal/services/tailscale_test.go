@@ -131,6 +131,7 @@ func TestTailscaleServiceNilChunkContextIsSafe(t *testing.T) {
 	})
 	start := "2026-01-01T00:00:00Z"
 	end := "2026-01-01T00:30:00Z"
+	//lint:ignore SA1012 the nil context is the case under test
 	if _, err := service.GetNetworkLogsChunkedParallelWithContext(nil, start, end, time.Hour, 1); err != nil {
 		t.Fatalf("nil context request failed: %v", err)
 	}

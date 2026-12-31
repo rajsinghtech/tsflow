@@ -95,7 +95,7 @@ func newTestObjectStoreWithPageSize(t *testing.T, objects []testObject, maxObjec
 			for key := range byKey {
 				keys = append(keys, key)
 			}
-			sort.Sort(sort.StringSlice(keys))
+			sort.Strings(keys)
 
 			pageStart := 0
 			if token := r.URL.Query().Get("continuation-token"); token != "" {
