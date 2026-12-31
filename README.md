@@ -72,6 +72,15 @@ All of these use made-up demo data.
 
 <img alt="Time range picker" src="docs/images/time-picker.png">
 
+## Search and sharing
+
+The Traffic search box takes a device name, IP, tag or login, plus `tag:`, `ip:` and `user@` prefixes. It also takes:
+
+- A CIDR, such as `10.20.0.0/24` or `fd7a:115c:a1e0::/48`, bare or after `ip:`.
+- `port:443`, `port:80,443` or `port:8000-8100`, which keeps the connections that used one of those service ports. Byte totals still cover all traffic on each matching connection. Only the 20 busiest ports of a connection are kept.
+
+The address bar follows the search (`q`), the selected device (`device`) or connection (`edge`), and the traffic types (`types=virtual,subnet`), next to the tailnet and time range. **Copy link** (`t` then `c`) copies all of it. `device` also accepts an address or a unique hostname. Traffic types from a link apply to that visit and don't replace the recipient's saved choice.
+
 ## Configuration
 
 ### Authentication
@@ -450,7 +459,7 @@ Every MCP flow tool that takes a window adds `dataStart`, `dataEnd`, and `comple
 
 `GET /api/analytics/talkers` and `GET /api/analytics/pairs` return JSON rankings for a time window. The Analytics page's Top Talkers and Top Pairs tables use them, for the page's window and traffic-type filter, with previous and next pages, a bytes or flows sort, and a search box. Clicking a device name opens it on the traffic graph over the same window. The `/api/stats/top-talkers` and `/api/stats/top-pairs` routes stay for API callers.
 
-`start` and `end` are RFC3339. `limit` defaults to 20 and stops at 200. `offset` defaults to 0. `sort` is `bytes` (total volume, the default) or `flows`. On a single-tailnet install the `tailnet` parameter can be omitted. With several tailnets, pass the same id the other data routes use. Optional `q` narrows both rankings before paging, with the same rules as the traffic graph search: `tag:x`, `ip:x`, `user@x` for the owner login (including the creator login recorded for a tagged device), or a case-insensitive substring of a device name, owner email, address, or tag. A pair matches when either end does.
+`start` and `end` are RFC3339. `limit` defaults to 20 and stops at 200. `offset` defaults to 0. `sort` is `bytes` (total volume, the default) or `flows`. On a single-tailnet install the `tailnet` parameter can be omitted. With several tailnets, pass the same id the other data routes use. Optional `q` narrows both rankings before paging, with the traffic graph's text search rules (not CIDR or `port:`): `tag:x`, `ip:x`, `user@x` for the owner login (including the creator login recorded for a tagged device), or a case-insensitive substring of a device name, owner email, address, or tag. A pair matches when either end does.
 
 A talker is one device. The row has `nodeId`, `hostname`, `owner`, `txBytes`, `rxBytes`, `totalBytes`, and `flowCount`. `nodeId` is the canonical device id, and rows stored under another id for the same device (a legacy numeric id or an address) are merged into it on the page. `hostname` and `owner` come from the device list, falling back to the stored flow-log name; `127.3.3.40` is labeled `DERP relay`. A pair row has `srcNodeId`, `srcHostname`, `srcOwner`, `dstNodeId`, `dstHostname`, `dstOwner`, the same byte fields, and `flowCount`. Physical (WireGuard transport) traffic is left out unless `trafficTypes` includes `physical`. Rows are ordered by the sort field descending, then by id. `metadata.hasMore` is true when a later page exists.
 

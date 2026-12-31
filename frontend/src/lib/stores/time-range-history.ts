@@ -130,10 +130,18 @@ export function zoomWindow(factor: number) {
 	commitIntent({ kind: 'absolute', start: new Date(start), end: new Date(end) });
 }
 
+let linkDecorator: ((url: URL) => URL) | null = null;
+
+// The page on screen can add its own state to a copied link.
+export function setLinkDecorator(decorate: ((url: URL) => URL) | null) {
+	linkDecorator = decorate;
+}
+
 export async function copyRangeLink(): Promise<boolean> {
 	const intent = intentFromStore();
 	const encoded = encodeIntent(intent);
-	const url = new URL(window.location.href);
+	const current = new URL(window.location.href);
+	const url = linkDecorator ? linkDecorator(current) : current;
 	url.searchParams.delete('start');
 	url.searchParams.delete('end');
 	url.searchParams.set('from', encoded.from);

@@ -1,5 +1,6 @@
-import type { NetworkLog, TrafficEntry, TrafficType } from '#lib/types';
-import { extractIP } from '#lib/utils/ip-utils';
+import type { NetworkLog, PortStat, TrafficEntry, TrafficType } from '#lib/types';
+import { extractIP, extractPort } from '#lib/utils/ip-utils';
+import { portMatches, type PortQuery } from '#lib/utils/search-query';
 import { getProtocolName } from '#lib/utils/protocol';
 import type { SortDirection } from './log-sort';
 
@@ -20,6 +21,16 @@ export interface LogRow {
 	txBytes: number;
 	rxBytes: number;
 	trafficType: TrafficType;
+	// Service ports seen in either direction of the pair.
+	ports: PortStat[];
+}
+
+function rowPorts(t: TrafficEntry): PortStat[] {
+	const own = t.ports || [];
+	const peer = t.peerPorts || [];
+	if (own.length > 0 || peer.length > 0) return peer.length > 0 ? [...own, ...peer] : own;
+	const port = extractPort(t.dst);
+	return port === null ? [] : [{ port, proto: t.proto || 0, bytes: t.txBytes || 0 }];
 }
 
 const TRAFFIC_LISTS: [TrafficType, (log: NetworkLog) => TrafficEntry[] | undefined][] = [
@@ -58,7 +69,8 @@ export function flattenLogs(logs: NetworkLog[], resolve: (address: string) => st
 					protocol: getProtocolName(t.proto || 0),
 					txBytes: t.txBytes || 0,
 					rxBytes: t.rxBytes || 0,
-					trafficType
+					trafficType,
+					ports: rowPorts(t)
 				});
 			}
 		}
@@ -85,13 +97,16 @@ export interface LogFilter {
 	touching?: ReadonlySet<string> | null;
 	// Keep rows between these two endpoints, in either direction.
 	between?: { source: ReadonlySet<string>; target: ReadonlySet<string> } | null;
+	// Keep rows that used one of these ports.
+	ports?: PortQuery | null;
 }
 
 export function filterRows(rows: readonly LogRow[], filter: LogFilter): LogRow[] {
 	const types = new Set(filter.trafficTypes);
-	const { touching, between } = filter;
+	const { touching, between, ports } = filter;
 	return rows.filter((row) => {
 		if (!types.has(row.trafficType)) return false;
+		if (ports && !portMatches(ports, row.ports.map((stat) => stat.port))) return false;
 		if (touching && !touching.has(row.srcKey) && !touching.has(row.dstKey)) return false;
 		if (between) {
 			const forward = between.source.has(row.srcKey) && between.target.has(row.dstKey);

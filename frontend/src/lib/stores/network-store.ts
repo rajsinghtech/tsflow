@@ -8,6 +8,7 @@ import { withLinkTotals } from '#lib/utils/node-link-totals';
 import { isValidIPv4, isIPv6 } from '#lib/utils/ip-utils';
 import { nodeMatchesDeviceScope, hasDeviceScope } from '#lib/utils/device-scope';
 import { buildNodeSearchIndex, searchNodeIds } from '#lib/utils/node-search-index';
+import { parsePortQuery, portMatches } from '#lib/utils/search-query';
 import { filterStore, debouncedFilterStore } from './filter-store';
 import { uiStore } from './ui-store';
 import { dataSourceStore, queryTimeWindow } from './data-source-store';
@@ -33,10 +34,14 @@ export const processedNetwork = derived(
 
 // First, filter edges by traffic type to determine which nodes should be visible
 // Uses debouncedFilterStore to avoid re-running expensive graph filtering on every keystroke
+// A port: search belongs here too, because a port is a property of the
+// connection. Node totals then count only the matching connections.
 const trafficFilteredEdges = derived([processedNetwork, debouncedFilterStore], ([$network, $filters]) => {
+	const ports = parsePortQuery($filters.search);
 	return $network.links.filter((link) => {
 		// Traffic type filter — only show selected types. Empty means show none.
 		if ($filters.trafficTypes.length === 0) return false;
+		if (ports && !portMatches(ports, link.ports)) return false;
 		return $filters.trafficTypes.includes(link.trafficType);
 	});
 });
@@ -70,7 +75,8 @@ const nodeSearchIndex = derived(processedNetwork, ($network) => buildNodeSearchI
 export const primaryMatchedNodes = derived(
 	[countedNodes, debouncedFilterStore, nodesWithTrafficConnections, nodeSearchIndex],
 	([$nodes, $filters, $connectedNodeIds, $index]) => {
-		const matchedIds = searchNodeIds($index, $filters.search);
+		// A port search already narrowed the connections, so both ends match.
+		const matchedIds = parsePortQuery($filters.search) ? null : searchNodeIds($index, $filters.search);
 		return $nodes.filter((node) => {
 			if (!$connectedNodeIds.has(node.id)) return false;
 			if (matchedIds && !matchedIds.has(node.id)) return false;
