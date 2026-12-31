@@ -516,12 +516,20 @@ func (s *SQLiteStore) GetNodeBandwidth(ctx context.Context, tailnetID string, st
 // GetNodeBandwidthByTrafficTypes is GetNodeBandwidth limited to the requested
 // traffic types. An empty list keeps the default, which omits physical.
 func (s *SQLiteStore) GetNodeBandwidthByTrafficTypes(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string) ([]BandwidthBucket, error) {
-	return s.GetNodeBandwidthBucketed(ctx, tailnetID, start, end, nodeID, trafficTypes, 0)
+	rows, _, err := s.GetNodeBandwidthBucketed(ctx, tailnetID, start, end, nodeID, trafficTypes, 0)
+	return rows, err
 }
 
 // GetNodeBandwidthBucketed is GetNodeBandwidthByTrafficTypes grouped by
-// bucketSeconds. Zero picks the size from the window length.
-func (s *SQLiteStore) GetNodeBandwidthBucketed(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string, bucketSeconds int64) ([]BandwidthBucket, error) {
+// bucketSeconds. Zero picks the size from the window length. It also
+// returns the bucket size the read used, which can be coarser than asked.
+func (s *SQLiteStore) GetNodeBandwidthBucketed(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string, bucketSeconds int64) ([]BandwidthBucket, int64, error) {
+	var used int64
+	rows, err := s.nodeBandwidth(ctx, tailnetID, start, end, nodeID, trafficTypes, bucketSeconds, &used)
+	return rows, used, err
+}
+
+func (s *SQLiteStore) nodeBandwidth(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string, bucketSeconds int64, used *int64) ([]BandwidthBucket, error) {
 	if err := checkTailnetID(tailnetID); err != nil {
 		return nil, err
 	}
@@ -607,6 +615,7 @@ func (s *SQLiteStore) GetNodeBandwidthBucketed(ctx context.Context, tailnetID st
 		args = append(args, typeArgs...)
 		args = append(args, nodeID)
 	}
+	*used = bs
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {

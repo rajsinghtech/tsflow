@@ -354,8 +354,8 @@ type ReadStore interface {
 	// HasNodeID reports whether any stored pair has nodeID as an end.
 	HasNodeID(ctx context.Context, tailnetID, nodeID string) (bool, error)
 	// GetNodeBandwidthBucketed is GetNodeBandwidthByTrafficTypes with a
-	// chosen bucket size in seconds.
-	GetNodeBandwidthBucketed(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string, bucketSeconds int64) ([]BandwidthBucket, error)
+	// chosen bucket size in seconds. It also returns the size used.
+	GetNodeBandwidthBucketed(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string, bucketSeconds int64) ([]BandwidthBucket, int64, error)
 	GetNodeMetadata(ctx context.Context, tailnetID string) ([]NodeMetadata, error)
 	GetPollState(ctx context.Context, tailnetID string) (*PollState, error)
 	GetDataRange(ctx context.Context, tailnetID string) (*DataRange, error)

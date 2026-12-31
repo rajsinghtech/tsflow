@@ -301,7 +301,7 @@ type timelineOut struct {
 	Scope        string           `json:"scope"`
 	Buckets      []timelineBucket `json:"buckets"`
 
-	BucketSeconds int64 `json:"bucketSeconds" jsonschema:"Length of each bucket in seconds: 60 for windows up to 2 hours, otherwise 3600."`
+	BucketSeconds int64 `json:"bucketSeconds" jsonschema:"Length of each returned bucket in seconds: usually 60 for windows up to 2 hours and 3600 otherwise. Data kept only per hour always comes in 3600-second buckets."`
 }
 
 type newPairOut struct {

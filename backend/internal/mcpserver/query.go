@@ -455,30 +455,29 @@ func (s *Service) deviceTimeline(ctx context.Context, v Viewer, in timelineIn) (
 		tx, rx int64
 		byType map[string]int64
 	}
-	byBucket := map[int64]*accum{}
 	onlyPhysical := len(types) == 1 && types[0] == "physical"
-	for _, typ := range types {
-		for _, id := range ids {
-			rows, err := s.h.Store().GetNodeBandwidthBucketed(queryCtx, binding.ID, start, end, id, []string{typ}, bucketSeconds)
-			if err != nil {
-				log.Printf("ERROR mcp device_timeline: %v", err)
-				return timelineOut{}, queryError("device timeline", err)
+	series, bucketSeconds, err := s.timelineSeries(queryCtx, binding.ID, ids, types, start, end, bucketSeconds)
+	if err != nil {
+		log.Printf("ERROR mcp device_timeline: %v", err)
+		return timelineOut{}, queryError("device timeline", err)
+	}
+	byBucket := map[int64]*accum{}
+	for _, part := range series {
+		typ := part.trafficType
+		for _, row := range part.rows {
+			key := row.Time.UTC().Unix()
+			slot := byBucket[key]
+			if slot == nil {
+				slot = &accum{byType: map[string]int64{}}
+				byBucket[key] = slot
 			}
-			for _, row := range rows {
-				key := row.Time.UTC().Unix()
-				slot := byBucket[key]
-				if slot == nil {
-					slot = &accum{byType: map[string]int64{}}
-					byBucket[key] = slot
-				}
-				bytes := row.TxBytes + row.RxBytes
-				slot.byType[typ] += bytes
-				if typ == "physical" && !onlyPhysical {
-					continue
-				}
-				slot.tx += row.TxBytes
-				slot.rx += row.RxBytes
+			bytes := row.TxBytes + row.RxBytes
+			slot.byType[typ] += bytes
+			if typ == "physical" && !onlyPhysical {
+				continue
 			}
+			slot.tx += row.TxBytes
+			slot.rx += row.RxBytes
 		}
 	}
 	keys := make([]int64, 0, len(byBucket))

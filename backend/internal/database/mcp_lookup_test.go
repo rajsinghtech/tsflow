@@ -47,8 +47,11 @@ func TestMCPLookupReads(t *testing.T) {
 		t.Fatalf("new pairs = %+v, %v", fresh, err)
 	}
 
-	buckets, err := store.GetNodeBandwidthBucketed(ctx, DefaultTailnetID, base, base.Add(96*time.Hour), "a", nil, 3600)
-	if err != nil || len(buckets) != 2 || buckets[0].TxBytes != 20 {
-		t.Fatalf("hourly buckets = %+v, %v", buckets, err)
+	buckets, used, err := store.GetNodeBandwidthBucketed(ctx, DefaultTailnetID, base, base.Add(96*time.Hour), "a", nil, 3600)
+	if err != nil || used != 3600 || len(buckets) != 2 || buckets[0].TxBytes != 20 {
+		t.Fatalf("hourly buckets = %+v, %d, %v", buckets, used, err)
+	}
+	if _, used, err := store.GetNodeBandwidthBucketed(ctx, DefaultTailnetID, base, base.Add(96*time.Hour), "nobody", nil, 0); err != nil || used != 86400 {
+		t.Fatalf("default bucket size = %d, %v", used, err)
 	}
 }
