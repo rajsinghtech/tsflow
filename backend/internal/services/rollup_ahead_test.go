@@ -11,9 +11,12 @@ import (
 
 func TestBacklogPollRollsUpHoursAhead(t *testing.T) {
 	blobs, _, poller, db := newBacklog(t, time.Now(), 0, 48)
-	now := time.Now().UTC().Truncate(time.Hour)
-	from := now.Add(-12 * time.Hour)
-	for at := from; at.Before(now); at = at.Add(5 * time.Minute) {
+	// End the fixture an hour back. Hours are rolled ahead only up to one
+	// object interval before the poll end, so the hour that just closed is
+	// held back during the first five minutes of the next one.
+	end := time.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
+	from := end.Add(-12 * time.Hour)
+	for at := from; at.Before(end); at = at.Add(5 * time.Minute) {
 		blobs.put(t, at)
 	}
 	poller.config.InitialBackfill = time.Since(from) + time.Minute
@@ -41,7 +44,7 @@ func TestBacklogPollRollsUpHoursAhead(t *testing.T) {
 	if n := rolled(from.Add(2*time.Hour), from.Add(10*time.Hour)); n != 0 {
 		t.Errorf("hours rolled inside the backlog = %d, want 0", n)
 	}
-	if n := rolled(from.Add(10*time.Hour), now); n != 2 {
+	if n := rolled(from.Add(10*time.Hour), end); n != 2 {
 		t.Errorf("hours rolled ahead of the backlog = %d, want 2", n)
 	}
 
@@ -50,10 +53,10 @@ func TestBacklogPollRollsUpHoursAhead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := rolled(from, now); n != 12 {
+	if n := rolled(from, end); n != 12 {
 		t.Errorf("hours rolled after catch-up = %d, want 12", n)
 	}
-	pairs, err := db.store.GetNodePairAggregates(ctx, database.DefaultTailnetID, from, now)
+	pairs, err := db.store.GetNodePairAggregates(ctx, database.DefaultTailnetID, from, end)
 	if err != nil {
 		t.Fatal(err)
 	}
