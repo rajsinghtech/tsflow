@@ -63,12 +63,18 @@ func PollerConfigFrom(cfg *config.Config) (PollerConfig, error) {
 			return PollerConfig{}, fmt.Errorf("TSFLOW_RETENTION: %w", err)
 		}
 	}
+	if pc.MinuteRetention, err = config.ParseMinuteRetention(cfg.MinuteRetention); err != nil {
+		return PollerConfig{}, err
+	}
 	pc.FlowBackend, err = cfg.EffectiveFlowBackend()
 	if err != nil {
 		return PollerConfig{}, err
 	}
 	if (pc.FlowBackend == config.FlowBackendS3 || pc.FlowBackend == config.FlowBackendGCS) && cfg.Retention == "" {
 		pc.Retention = 0
+	}
+	if pc.Retention > 0 && pc.MinuteRetention >= pc.Retention {
+		return PollerConfig{}, fmt.Errorf("TSFLOW_MINUTE_RETENTION (%s) must be shorter than TSFLOW_RETENTION (%s)", pc.MinuteRetention, pc.Retention)
 	}
 	// Match the historical startup path: a lookback that is not used by the
 	// API backend is ignored when it does not parse. S3 mode is rejected
@@ -144,6 +150,17 @@ func newRegistry(ctx context.Context, specs []config.TailnetSpec, store database
 		}
 		if spec.InitialBackfill != nil {
 			pollerCfg.InitialBackfill = *spec.InitialBackfill
+		}
+		if spec.MinuteRetention != nil {
+			pollerCfg.MinuteRetention = *spec.MinuteRetention
+		}
+		if pollerCfg.Retention > 0 && pollerCfg.MinuteRetention >= pollerCfg.Retention {
+			if spec.MinuteRetention != nil {
+				return nil, fmt.Errorf("tailnet %q minute_retention (%s) must be shorter than its retention (%s)", spec.ID, pollerCfg.MinuteRetention, pollerCfg.Retention)
+			}
+			// This tailnet keeps everything for less time than the shared
+			// minute window, so there is nothing to tier.
+			pollerCfg.MinuteRetention = 0
 		}
 		resolved := spec.ResolveFlow(flowSourceFromPoller(base))
 		pollerCfg.FlowBackend = resolved.Backend

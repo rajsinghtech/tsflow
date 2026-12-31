@@ -81,6 +81,8 @@ type Config struct {
 	// 0 turns mmap off.
 	SQLiteMmapMB string
 	Retention    string
+	// MinuteRetention turns on tiered retention (TSFLOW_MINUTE_RETENTION).
+	MinuteRetention string
 	// TailnetsFile is an optional YAML or JSON list of tailnets. When it is
 	// empty, the single-tailnet environment variables are used as id default.
 	TailnetsFile string
@@ -148,6 +150,7 @@ func Load() *Config {
 		SQLiteCacheMB:              getEnvWithDefault("TSFLOW_SQLITE_CACHE_MB", "1024"),
 		SQLiteMmapMB:               getEnvWithDefault("TSFLOW_SQLITE_MMAP_MB", "1024"),
 		Retention:                  getEnvWithFallback("TSFLOW_RETENTION"),
+		MinuteRetention:            getEnvWithFallback("TSFLOW_MINUTE_RETENTION"),
 		TailnetsFile:               strings.TrimSpace(os.Getenv("TSFLOW_TAILNETS_FILE")),
 		MCPEnabled:                 parseBool(os.Getenv("TSFLOW_MCP_ENABLED"), false),
 		MetricsAddr:                strings.TrimSpace(os.Getenv("TSFLOW_METRICS_ADDR")),
@@ -220,6 +223,9 @@ func (c *Config) Validate() error {
 		if err := validateDuration("TSFLOW_RETENTION", c.Retention, true); err != nil {
 			return err
 		}
+	}
+	if _, err := ParseMinuteRetention(c.MinuteRetention); err != nil {
+		return err
 	}
 	port, err := strconv.Atoi(c.Port)
 	if err != nil || port < 1 || port > 65535 {

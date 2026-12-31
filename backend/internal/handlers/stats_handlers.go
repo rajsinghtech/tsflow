@@ -64,7 +64,7 @@ func (h *Handlers) GetStatsOverview(c *gin.Context) {
 		return
 	}
 
-	startTime, endTime, err := h.parseTimeRange(c)
+	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -92,13 +92,13 @@ func (h *Handlers) GetStatsOverview(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"summary": data.Summary,
 		"buckets": data.Buckets,
-		"metadata": gin.H{
+		"metadata": withHourlyOnly(c, gin.H{
 			"start":        startTime,
 			"end":          endTime,
 			"bucketCount":  len(data.Buckets),
 			"source":       data.Source,
 			"trafficTypes": trafficTypes,
-		},
+		}),
 	})
 }
 
@@ -276,7 +276,7 @@ func (h *Handlers) GetTopTalkers(c *gin.Context) {
 		return
 	}
 
-	startTime, endTime, err := h.parseTimeRange(c)
+	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -367,13 +367,13 @@ func (h *Handlers) GetTopTalkers(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"talkers": enriched,
-		"metadata": gin.H{
+		"metadata": withHourlyOnly(c, gin.H{
 			"start":        startTime,
 			"end":          endTime,
 			"limit":        limit,
 			"count":        len(enriched),
 			"trafficTypes": trafficTypes,
-		},
+		}),
 	})
 }
 
@@ -388,7 +388,7 @@ func (h *Handlers) GetTopPairs(c *gin.Context) {
 		return
 	}
 
-	startTime, endTime, err := h.parseTimeRange(c)
+	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -500,13 +500,13 @@ func (h *Handlers) GetTopPairs(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"pairs": enriched,
-		"metadata": gin.H{
+		"metadata": withHourlyOnly(c, gin.H{
 			"start":        startTime,
 			"end":          endTime,
 			"limit":        limit,
 			"count":        len(enriched),
 			"trafficTypes": trafficTypes,
-		},
+		}),
 	})
 }
 
@@ -527,7 +527,7 @@ func (h *Handlers) GetNodeDetailStats(c *gin.Context) {
 		return
 	}
 
-	startTime, endTime, err := h.parseTimeRange(c)
+	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -572,6 +572,13 @@ func (h *Handlers) GetNodeDetailStats(c *gin.Context) {
 		return
 	}
 
+	if only := hourlyOnlyOf(c); only != nil && stats != nil {
+		c.JSON(http.StatusOK, struct {
+			*database.NodeDetailStats
+			HourlyOnly *HourlyOnly `json:"hourlyOnly"`
+		}{stats, only})
+		return
+	}
 	c.JSON(http.StatusOK, stats)
 }
 

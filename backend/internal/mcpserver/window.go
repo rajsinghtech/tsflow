@@ -40,6 +40,7 @@ func parseWindowAt(startRaw, endRaw string, now time.Time) (time.Time, time.Time
 		err   error
 	)
 	now = now.UTC()
+	startRaw, slack := splitWidened(startRaw)
 	if strings.TrimSpace(endRaw) == "" {
 		end = now
 	} else if end, err = parseTime(endRaw, now); err != nil {
@@ -63,7 +64,7 @@ func parseWindowAt(startRaw, endRaw string, now time.Time) (time.Time, time.Time
 	if end.Sub(start) < time.Second {
 		return time.Time{}, time.Time{}, fmt.Errorf("time range too small, minimum is 1s")
 	}
-	if end.Sub(start) > maxWindow {
+	if end.Sub(start) > maxWindow+slack {
 		return time.Time{}, time.Time{}, fmt.Errorf("time range too large, maximum is 7 days")
 	}
 	return start, end, nil

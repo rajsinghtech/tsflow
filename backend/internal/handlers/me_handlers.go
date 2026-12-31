@@ -78,7 +78,7 @@ func (h *Handlers) GetViewerSummary(c *gin.Context) {
 	if !ok {
 		return
 	}
-	startTime, endTime, err := h.parseTimeRange(c)
+	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -201,7 +201,7 @@ func (h *Handlers) GetViewerSummary(c *gin.Context) {
 		"timelines": timelines,
 		"peers":     peers,
 		"newPairs":  pairs,
-		"metadata": gin.H{
+		"metadata": withHourlyOnly(c, gin.H{
 			"start":        startTime,
 			"end":          endTime,
 			"tailnet":      tn.id,
@@ -211,7 +211,7 @@ func (h *Handlers) GetViewerSummary(c *gin.Context) {
 			"lookbackStart":    lookbackStart,
 			"dataStart":        dataStart,
 			"lookbackComplete": lookbackComplete,
-		},
+		}),
 	})
 }
 

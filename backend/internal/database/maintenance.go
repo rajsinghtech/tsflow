@@ -383,6 +383,10 @@ func (s *SQLiteStore) Cleanup(ctx context.Context, tailnetID string, retention t
 		return 0, nil
 	}
 	cutoff := time.Now().UTC().Unix() - int64(retention.Seconds())
+	cutoff, tierErr := s.tieredCutoff(ctx, tailnetID, cutoff)
+	if tierErr != nil {
+		return 0, tierErr
+	}
 	var total int64
 	// Rollup rows retention will remove. Slices remove them as they go, so
 	// count them up front to report the same total as a single pass.
@@ -462,6 +466,9 @@ func (s *SQLiteStore) Cleanup(ctx context.Context, tailnetID string, retention t
 	// gone (ephemeral nodes churn fast), and the poller reloads the whole
 	// table on every device refresh. Keep any node still named by a retained
 	// node pair.
+	if err := s.pruneTier(ctx, tx, tailnetID, cutoff); err != nil {
+		return 0, err
+	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM node_metadata
 		 WHERE tailnet_id = ?

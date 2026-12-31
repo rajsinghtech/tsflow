@@ -14,16 +14,17 @@ import (
 )
 
 type deviceTimelineMetadata struct {
-	Start         time.Time `json:"start"`
-	End           time.Time `json:"end"`
-	Tailnet       string    `json:"tailnet"`
-	Node          string    `json:"node"`
-	Limit         int       `json:"limit"`
-	Offset        int       `json:"offset"`
-	Count         int       `json:"count"`
-	HasMore       bool      `json:"hasMore"`
-	BucketSeconds int64     `json:"bucketSeconds"`
-	TrafficTypes  []string  `json:"trafficTypes,omitempty"`
+	Start         time.Time   `json:"start"`
+	End           time.Time   `json:"end"`
+	Tailnet       string      `json:"tailnet"`
+	Node          string      `json:"node"`
+	Limit         int         `json:"limit"`
+	Offset        int         `json:"offset"`
+	Count         int         `json:"count"`
+	HasMore       bool        `json:"hasMore"`
+	BucketSeconds int64       `json:"bucketSeconds"`
+	TrafficTypes  []string    `json:"trafficTypes,omitempty"`
+	HourlyOnly    *HourlyOnly `json:"hourlyOnly,omitempty"`
 }
 
 // GetDeviceTimeline returns one device's bytes over time and a page of peers.
@@ -41,7 +42,7 @@ func (h *Handlers) GetDeviceTimeline(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "node is required"})
 		return
 	}
-	startTime, endTime, err := h.parseTimeRange(c)
+	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -110,6 +111,7 @@ func (h *Handlers) GetDeviceTimeline(c *gin.Context) {
 			HasMore:       timeline.HasMore,
 			BucketSeconds: timeline.BucketSeconds,
 			TrafficTypes:  query.TrafficTypes,
+			HourlyOnly:    hourlyOnlyOf(c),
 		},
 	})
 }

@@ -82,6 +82,14 @@ func readDataRange(ctx context.Context, q rowQuerier, tailnetID string) (*DataRa
 // node_pairs. MIN and MAX are separate subqueries so each is a seek on the
 // primary key. Asked together with COUNT(*), SQLite scans a whole index.
 func readDataRangeWith(ctx context.Context, q rowQuerier, tailnetID string, counted bool) (*DataRange, error) {
+	dr, err := readMinuteDataRange(ctx, q, tailnetID, counted)
+	if err != nil {
+		return nil, err
+	}
+	return tieredDataRange(ctx, q, tailnetID, dr)
+}
+
+func readMinuteDataRange(ctx context.Context, q rowQuerier, tailnetID string, counted bool) (*DataRange, error) {
 	var minBucket, maxBucket sql.NullInt64
 	err := q.QueryRowContext(ctx, `
 		SELECT (SELECT MIN(bucket) FROM node_pairs WHERE tailnet_id = ?),

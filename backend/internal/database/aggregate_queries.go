@@ -413,7 +413,10 @@ func (s *SQLiteStore) GetBandwidth(ctx context.Context, tailnetID string, start,
 		return nil, fmt.Errorf("invalid time range: start (%v) must be before end (%v)", start, end)
 	}
 
-	bs := resolveBucketSize(endUnix - startUnix)
+	startUnix, endUnix, bs, err := s.tieredBuckets(ctx, s.db, tailnetID, startUnix, endUnix, resolveBucketSize(endUnix-startUnix))
+	if err != nil {
+		return nil, err
+	}
 	query := fmt.Sprintf(`
 		SELECT (bucket / %d) * %d AS b, SUM(tx_bytes), SUM(rx_bytes)
 		FROM bandwidth
@@ -458,6 +461,9 @@ func (s *SQLiteStore) GetBandwidthByTrafficTypes(ctx context.Context, tailnetID 
 	bs := resolveBucketSize(endUnix - startUnix)
 	plan, err := s.hourPlan(ctx, s.db, tailnetID, startUnix, endUnix, bs)
 	if err != nil {
+		return nil, err
+	}
+	if startUnix, endUnix, bs, err = s.tieredBuckets(ctx, s.db, tailnetID, startUnix, endUnix, bs); err != nil {
 		return nil, err
 	}
 	placeholders := strings.TrimRight(strings.Repeat("?,", len(trafficTypes)), ",")
@@ -552,6 +558,9 @@ func (s *SQLiteStore) nodeBandwidth(ctx context.Context, tailnetID string, start
 	}
 	plan, err := s.hourPlan(ctx, s.db, tailnetID, startUnix, endUnix, bs)
 	if err != nil {
+		return nil, err
+	}
+	if startUnix, endUnix, bs, err = s.tieredBuckets(ctx, s.db, tailnetID, startUnix, endUnix, bs); err != nil {
 		return nil, err
 	}
 	typeClause, typeArgs := countedTrafficClause(trafficTypes)
@@ -676,6 +685,9 @@ func (s *SQLiteStore) GetTrafficStats(ctx context.Context, tailnetID string, sta
 	bs := resolveBucketSize(endUnix - startUnix)
 	plan, err := s.hourPlan(ctx, s.db, tailnetID, startUnix, endUnix, bs)
 	if err != nil {
+		return nil, err
+	}
+	if startUnix, endUnix, bs, err = s.tieredBuckets(ctx, s.db, tailnetID, startUnix, endUnix, bs); err != nil {
 		return nil, err
 	}
 	pairFrom := "node_pairs"
@@ -859,6 +871,21 @@ func (s *SQLiteStore) queryTrafficStatsFromNodePairs(ctx context.Context, tailne
 	s.noteDerivedStatsRead(ranges)
 
 	bs := resolveBucketSize(endUnix - startUnix)
+	if until, err := s.hourlyUntil(ctx, tx, tailnetID); err != nil {
+		return nil, err
+	} else if until > startUnix {
+		bs = max(bs, hourSeconds)
+		widened := make([][2]int64, 0, len(ranges))
+		for _, r := range ranges {
+			lo, hi := widenToHours(r[0], r[1], until)
+			if n := len(widened); n > 0 && lo <= widened[n-1][1] {
+				widened[n-1][1] = max(widened[n-1][1], hi)
+				continue
+			}
+			widened = append(widened, [2]int64{lo, hi})
+		}
+		ranges = widened
+	}
 	if bs >= hourSeconds {
 		mark, floor, err := readHourBounds(ctx, tx, tailnetID)
 		if err != nil {

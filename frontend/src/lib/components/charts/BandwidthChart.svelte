@@ -7,6 +7,7 @@
 	import { formatBytes, formatBitsRate } from '#lib/utils';
 	import { bytesPerSecond, coveredBucketSeconds } from '#lib/utils/bandwidth-rate';
 	import { bandwidthPlotPoints, fillBandwidthGaps } from '#lib/utils/bandwidth-series';
+	import { servedWindow } from '#lib/utils/hourly-only';
 
 	// Chart dimensions
 	const height = 80;
@@ -23,6 +24,8 @@
 	let rawTotals = $state<{ tx: number; rx: number }>({ tx: 0, rx: 0 });
 	// The window the chart was fetched for; the x axis spans all of it.
 	let chartRange = $state<{ start: Date; end: Date } | null>(null);
+	// True when the server widened the window to whole hours.
+	let widened = $state(false);
 	let isLoading = $state(false);
 	let emptyReason = $state('No bandwidth data available');
 	let bandwidthController: AbortController | null = null;
@@ -142,8 +145,10 @@
 					};
 				})
 				.sort((a, b) => a.time.getTime() - b.time.getTime());
-			chartData = points.length > 0 ? fillBandwidthGaps(points, start, end, bs) : [];
-			chartRange = { start, end };
+			const served = servedWindow(start, end, response.metadata?.hourlyOnly);
+			chartData = points.length > 0 ? fillBandwidthGaps(points, served.start, served.end, bs) : [];
+			chartRange = served;
+			widened = !!response.metadata?.hourlyOnly;
 			emptyReason = 'No bandwidth data in the selected range';
 			return chartData;
 		} catch (err) {
@@ -233,8 +238,9 @@
 
 	// Selected window indicator
 	const selectedRangeX = $derived.by(() => {
-		const rangeStart = queryRange?.start ?? null;
-		const rangeEnd = queryRange?.end ?? null;
+		const shown = widened && chartRange ? chartRange : queryRange;
+		const rangeStart = shown?.start ?? null;
+		const rangeEnd = shown?.end ?? null;
 
 		if (!rangeStart || !rangeEnd) return null;
 		return {
@@ -263,8 +269,9 @@
 
 	// Calculate totals for selected range (raw bytes, un-normalized)
 	const totals = $derived.by(() => {
-		const rangeStart = queryRange?.start ?? null;
-		const rangeEnd = queryRange?.end ?? null;
+		const shown = widened && chartRange ? chartRange : queryRange;
+		const rangeStart = shown?.start ?? null;
+		const rangeEnd = shown?.end ?? null;
 
 		// Sum data within selected range (convert back from rate to raw bytes)
 		if (rangeStart && rangeEnd) {

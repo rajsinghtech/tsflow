@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Link, RefreshCw, ZoomOut } from 'lucide-svelte';
+	import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Link, RefreshCw, ZoomOut } from 'lucide-svelte';
 	import { onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import { page } from '$app/state';
 	import { dataSourceStore } from '#lib/stores/data-source-store';
 	import { refreshVisibleData } from '#lib/stores/live-mode';
-	import { loadTrafficShape, storedCoverage, storedSpans, unfilledBacklog, windowCoverage } from '#lib/stores/traffic-shape';
-	import { backlogDetail, coverageNote, overlaps, spanKey, unfilledSpan, type CoverageNote } from './range-coverage';
+	import { loadTrafficShape, storedCoverage, storedSpans, unfilledBacklog, windowCoverage, windowHourly } from '#lib/stores/traffic-shape';
+	import { backlogDetail, coverageNote, hourlyNote, overlaps, spanKey, unfilledSpan, type CoverageNote } from './range-coverage';
 	import { closesPicker } from './picker-keys';
 	import { pollFailure, realTime } from './poll-health';
 	import {
@@ -21,6 +21,7 @@
 	} from '#lib/stores/time-range-history';
 	import { nextPollAt, pollerIsBehind, refreshIntervalMs } from '#lib/utils/poll-interval';
 	import { formatDate } from '#lib/utils/format';
+	import { hourlyUntilMs } from '#lib/utils/hourly-only';
 	import TimelineStrip from './TimelineStrip.svelte';
 	import TimeRangePicker from './TimeRangePicker.svelte';
 	import {
@@ -88,6 +89,7 @@
 	});
 
 	const replaying = $derived($windowCoverage.kind !== 'full' && !!$windowCoverage.backlog);
+	const hourly = $derived(hourlyNote($windowHourly, zone));
 	const note = $derived<CoverageNote | null>(
 		coverageNote($windowCoverage, $storedCoverage, zone) ??
 			($unfilledBacklog ? { tone: 'muted', text: 'Backlog replaying', detail: backlogDetail($unfilledBacklog, zone) } : null)
@@ -256,7 +258,7 @@
 				<ChevronDown class="hidden h-3.5 w-3.5 shrink-0 text-muted-foreground sm:inline" />
 			</button>
 			{#if open}
-				<TimeRangePicker {zone} {recent} now={new Date()} coverage={$storedCoverage} spans={$storedSpans} backlog={$unfilledBacklog} onCommit={choose} onZone={toggleZone} />
+				<TimeRangePicker {zone} {recent} now={new Date()} coverage={$storedCoverage} spans={$storedSpans} backlog={$unfilledBacklog} hourlyUntil={hourlyUntilMs(source.dataRange)} onCommit={choose} onZone={toggleZone} />
 			{/if}
 		</div>
 
@@ -321,6 +323,15 @@
 					<span class="hidden truncate sm:inline">{note.text}</span>
 				{/if}
 				<span class="sr-only">{note.detail}</span>
+			</span>
+		{/if}
+
+		{#if hourly}
+			<span role="status" class="ml-1 flex min-w-0 items-center gap-1 truncate text-[11px] text-muted-foreground" title={hourly.detail} data-testid="hourly-only">
+				<Clock class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+				<span class="truncate sm:hidden">Hourly</span>
+				<span class="hidden truncate sm:inline">{hourly.text}</span>
+				<span class="sr-only">{hourly.detail}</span>
 			</span>
 		{/if}
 

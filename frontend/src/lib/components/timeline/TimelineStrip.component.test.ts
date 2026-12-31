@@ -57,4 +57,17 @@ describe('TimelineStrip', () => {
 		await tick();
 		expect(document.querySelector('[data-testid="backlog-detail"]')?.textContent).toContain('Backlog replaying');
 	});
+
+	it('says when the window has only hourly data', async () => {
+		(dataSourceStore as unknown as ReturnType<typeof writable<Record<string, unknown>>>).update((s) => ({
+			...s,
+			pollerStatus: null,
+			dataRange: { earliest: '2026-10-04T12:00:00Z', latest: '2026-10-04T20:00:00Z', hourlyUntil: '2026-10-04T18:00:00Z' }
+		}));
+		target = document.createElement('div');
+		document.body.appendChild(target);
+		component = mount(TimelineStrip, { target, props: { zone: 'utc' } });
+		await tick();
+		expect(document.querySelector('[data-testid="hourly-only-detail"]')?.textContent).toContain('Only hourly totals are kept before');
+	});
 });

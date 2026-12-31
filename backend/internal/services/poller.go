@@ -25,6 +25,9 @@ type PollerConfig struct {
 	PollDelay time.Duration
 	// Retention is how long to keep flow data
 	Retention time.Duration
+	// MinuteRetention, when set, keeps per-minute pair data only this long
+	// and hourly rollups until Retention.
+	MinuteRetention time.Duration
 	// CleanupInterval is how often to run cleanup
 	CleanupInterval time.Duration
 	// DeviceCacheRefresh is how often to refresh device cache
@@ -94,6 +97,8 @@ type Poller struct {
 	catchUpSlots chan struct{}
 
 	ingest ingestState
+	// compact is set while the compaction loop runs.
+	compact chan struct{}
 
 	// Device identities last written to node_metadata, by id, so a device
 	// refresh only writes rows that changed. See persistDeviceIdentities.
@@ -303,8 +308,9 @@ func (p *Poller) run(ctx context.Context, stopChan <-chan struct{}, doneChan cha
 	}
 
 	// Run cleanup before initial poll to purge any stale raw flow logs from prior runs
-	if err := p.cleanup(ctx); err != nil && ctx.Err() == nil {
-		log.Printf("Pre-poll cleanup failed: %v", err)
+	cleanupErr := p.cleanup(ctx)
+	if cleanupErr != nil && ctx.Err() == nil {
+		log.Printf("Pre-poll cleanup failed: %v", cleanupErr)
 	}
 	if ctx.Err() != nil {
 		return
@@ -312,6 +318,7 @@ func (p *Poller) run(ctx context.Context, stopChan <-chan struct{}, doneChan cha
 
 	// Initial poll (runs asynchronously so the server isn't blocked)
 	p.pollAndRecord(ctx, "Initial poll")
+	defer p.startCompaction(ctx, cleanupErr == nil)()
 
 	pollTicker := time.NewTicker(p.config.PollInterval)
 	defer pollTicker.Stop()
@@ -350,6 +357,8 @@ func (p *Poller) run(ctx context.Context, stopChan <-chan struct{}, doneChan cha
 		case <-cleanupTicker.C:
 			if err := p.cleanup(ctx); err != nil {
 				log.Printf("Cleanup failed: %v", err)
+			} else {
+				p.requestCompaction()
 			}
 		}
 	}

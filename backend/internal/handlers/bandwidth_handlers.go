@@ -28,7 +28,7 @@ func (h *Handlers) GetBandwidthAggregated(c *gin.Context) {
 		return
 	}
 
-	startTime, endTime, err := h.parseTimeRange(c)
+	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -164,13 +164,13 @@ func (h *Handlers) GetBandwidthAggregated(c *gin.Context) {
 	// the bucket width is known from the window. Deriving it from the gaps
 	// between returned buckets overstates it whenever some buckets have no
 	// traffic, which divides every rate by the gap instead of the bucket.
-	bucketSeconds := bucketSizeForRange(startTime, endTime)
+	bucketSeconds := storedBucketSize(c, startTime, endTime)
 
 	applyBucketCoverage(buckets, startTime, endTime, bucketSeconds)
 
 	c.JSON(http.StatusOK, gin.H{
 		"buckets": buckets,
-		"metadata": gin.H{
+		"metadata": withHourlyOnly(c, gin.H{
 			"count":         len(buckets),
 			"start":         startTime,
 			"end":           endTime,
@@ -179,7 +179,7 @@ func (h *Handlers) GetBandwidthAggregated(c *gin.Context) {
 			"source":        source,
 			"truncated":     truncated,
 			"bucketSeconds": bucketSeconds,
-		},
+		}),
 	})
 }
 
@@ -290,7 +290,7 @@ func (h *Handlers) GetBandwidthByIPs(c *gin.Context) {
 		return
 	}
 
-	startTime, endTime, err := h.parseTimeRange(c)
+	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -377,7 +377,7 @@ func (h *Handlers) GetBandwidthByIPs(c *gin.Context) {
 		return allBuckets[i].Time.Before(allBuckets[j].Time)
 	})
 
-	bucketSeconds := bucketSizeForRange(startTime, endTime)
+	bucketSeconds := storedBucketSize(c, startTime, endTime)
 
 	if allBuckets == nil {
 		allBuckets = []database.BandwidthBucket{}
@@ -386,12 +386,12 @@ func (h *Handlers) GetBandwidthByIPs(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"buckets": allBuckets,
-		"metadata": gin.H{
+		"metadata": withHourlyOnly(c, gin.H{
 			"count":         len(allBuckets),
 			"start":         startTime,
 			"end":           endTime,
 			"ips":           ipsStr,
 			"bucketSeconds": bucketSeconds,
-		},
+		}),
 	})
 }

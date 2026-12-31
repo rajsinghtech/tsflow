@@ -251,6 +251,9 @@ type DataRange struct {
 	Earliest time.Time `json:"earliest"`
 	Latest   time.Time `json:"latest"`
 	Count    int64     `json:"count"` // Total records in the range
+	// HourlyUntil is set with tiered retention. Before it only hourly data
+	// is stored.
+	HourlyUntil *time.Time `json:"hourlyUntil,omitempty"`
 }
 
 // FlowLog represents a raw flow log entry (kept temporarily for current period)
@@ -370,11 +373,17 @@ type ReadStore interface {
 	GetNodeMetadata(ctx context.Context, tailnetID string) ([]NodeMetadata, error)
 	GetPollState(ctx context.Context, tailnetID string) (*PollState, error)
 	GetDataRange(ctx context.Context, tailnetID string) (*DataRange, error)
+	// TieredWindow reports the whole-hour window a read covers when part of
+	// [start, end) has only hourly data.
+	TieredWindow(ctx context.Context, tailnetID string, start, end time.Time) (HourlyWindow, bool, error)
 }
 
 // MaintenanceStore is retention and housekeeping.
 type MaintenanceStore interface {
 	Cleanup(ctx context.Context, tailnetID string, retention time.Duration) (int64, error)
+	// CompactMinutes drops minute pair rows older than keep and leaves their
+	// hourly rollups.
+	CompactMinutes(ctx context.Context, tailnetID string, keep time.Duration) (int64, error)
 	GetStats(ctx context.Context, tailnetID string) (map[string]any, error)
 }
 

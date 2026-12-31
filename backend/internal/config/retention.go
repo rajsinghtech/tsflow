@@ -52,3 +52,26 @@ func durationField(fields map[string]any, key, where string) (*time.Duration, er
 	}
 	return &d, nil
 }
+
+// MinMinuteRetention is the shortest window of minute data tiered retention
+// keeps.
+const MinMinuteRetention = time.Hour
+
+// ParseMinuteRetention reads TSFLOW_MINUTE_RETENTION. Empty or 0 is off.
+func ParseMinuteRetention(raw string) (time.Duration, error) {
+	if strings.TrimSpace(raw) == "" {
+		return 0, nil
+	}
+	d, err := parseRetentionDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("TSFLOW_MINUTE_RETENTION: %w", err)
+	}
+	return d, checkMinuteRetention("TSFLOW_MINUTE_RETENTION", d)
+}
+
+func checkMinuteRetention(what string, d time.Duration) error {
+	if d > 0 && d < MinMinuteRetention {
+		return fmt.Errorf("%s must be at least 1h, or 0 to turn it off", what)
+	}
+	return nil
+}

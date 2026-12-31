@@ -28,9 +28,10 @@ type newPairMetadata struct {
 	// LookbackStart or part of the lookback is not ingested yet: a pair seen
 	// only in the missing time cannot be ruled out, so some listed pairs may
 	// not be new.
-	LookbackStart    time.Time  `json:"lookbackStart"`
-	DataStart        *time.Time `json:"dataStart,omitempty"`
-	LookbackComplete bool       `json:"lookbackComplete"`
+	LookbackStart    time.Time   `json:"lookbackStart"`
+	DataStart        *time.Time  `json:"dataStart,omitempty"`
+	LookbackComplete bool        `json:"lookbackComplete"`
+	HourlyOnly       *HourlyOnly `json:"hourlyOnly,omitempty"`
 }
 
 // GetNewPairs lists src/dst pairs first seen in the selected window.
@@ -43,7 +44,7 @@ func (h *Handlers) GetNewPairs(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Database not configured"})
 		return
 	}
-	startTime, endTime, err := h.parseTimeRange(c)
+	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -93,6 +94,7 @@ func (h *Handlers) GetNewPairs(c *gin.Context) {
 			LookbackStart:    lookbackStart,
 			DataStart:        dataStart,
 			LookbackComplete: lookbackComplete,
+			HourlyOnly:       hourlyOnlyOf(c),
 		},
 	})
 }

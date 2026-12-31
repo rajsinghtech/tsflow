@@ -78,6 +78,9 @@ type SQLiteStore struct {
 	// disables it. Set by SetClosedHourCacheBytes before the store is used.
 	hourCache *closedHourCache
 
+	// tiered is set once any tailnet may have an hourly-only tier.
+	tiered atomic.Bool
+
 	// closedHourSem bounds parallel closed-hour reads across requests.
 	closedHourOnce sync.Once
 	closedHourSem  chan struct{}
@@ -228,6 +231,9 @@ func (s *SQLiteStore) Init(ctx context.Context) error {
 		return err
 	}
 	if err := s.ensureHourRollupSchema(ctx); err != nil {
+		return err
+	}
+	if err := s.ensureTierSchema(ctx); err != nil {
 		return err
 	}
 	// Repair legacy protocol totals after the tailnet rewrite so every row

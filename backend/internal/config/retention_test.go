@@ -51,3 +51,27 @@ func TestTailnetRetentionAndBackfill(t *testing.T) {
 		}
 	}
 }
+
+func TestMinuteRetentionConfig(t *testing.T) {
+	clearSingleTailnetEnv(t)
+	t.Setenv("HOME_TAILSCALE_API_KEY", "key")
+	entry := "- id: a\n  tailnet: a.example.com\n  api_key_env: HOME_TAILSCALE_API_KEY\n"
+	specs, err := resolveFile(t, "t.yaml", entry+"  minute_retention: 12h\n")
+	if err != nil || specs[0].MinuteRetention == nil || *specs[0].MinuteRetention != 12*time.Hour {
+		t.Fatalf("specs = %+v %v", specs, err)
+	}
+	if _, err := resolveFile(t, "t.yaml", entry+"  minute_retention: 10m\n"); err == nil {
+		t.Error("10m minute_retention accepted")
+	}
+	for raw, want := range map[string]time.Duration{"": 0, "0": 0, "6h": 6 * time.Hour, "2d": 48 * time.Hour} {
+		if got, err := ParseMinuteRetention(raw); err != nil || got != want {
+			t.Errorf("%q = %v %v", raw, got, err)
+		}
+	}
+	cfg := validConfig()
+	cfg.TailscaleAPIKey = "key"
+	cfg.MinuteRetention = "5m"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "TSFLOW_MINUTE_RETENTION") {
+		t.Errorf("validate = %v", err)
+	}
+}

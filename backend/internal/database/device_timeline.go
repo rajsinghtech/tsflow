@@ -91,6 +91,9 @@ func (s *SQLiteStore) GetDeviceTimeline(ctx context.Context, tailnetID, nodeID s
 	if err != nil {
 		return nil, err
 	}
+	if _, _, bucketSeconds, err = s.tieredBuckets(ctx, tx, tailnetID, startUnix, endUnix, bucketSeconds); err != nil {
+		return nil, err
+	}
 	ids, mergedHostname, err := deviceAliases(ctx, tx, tailnetID, nodeID)
 	if err != nil {
 		return nil, err

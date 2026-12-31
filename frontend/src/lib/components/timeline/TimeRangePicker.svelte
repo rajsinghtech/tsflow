@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { WINDOW_PRESETS } from './time-window';
-	import { coverageNote, intentRange, rangeCoverage, storedRangeLabel, type Span } from './range-coverage';
+	import { hourlyWindow } from '#lib/utils/hourly-only';
+	import { hourlyNote, coverageNote, intentRange, rangeCoverage, storedRangeLabel, type Span } from './range-coverage';
 	import {
 		decodeSearch,
 		parseRangeInput,
@@ -16,6 +17,7 @@
 		coverage = null,
 		spans = null,
 		backlog = null,
+		hourlyUntil = null,
 		onCommit,
 		onZone
 	}: {
@@ -25,6 +27,7 @@
 		coverage?: Span | null;
 		spans?: Span[] | null;
 		backlog?: Span | null;
+		hourlyUntil?: number | null;
 		onCommit: (intent: RangeIntent) => void;
 		onZone: (zone: TimeZoneMode) => void;
 	} = $props();
@@ -41,7 +44,10 @@
 		if (!parsed.ok) return null;
 		const range = intentRange(parsed.intent, coverage);
 		if (!range) return null;
-		return coverageNote(rangeCoverage(range.start, range.end, coverage, spans, backlog), coverage, zone);
+		return (
+			coverageNote(rangeCoverage(range.start, range.end, coverage, spans, backlog), coverage, zone) ??
+			hourlyNote(hourlyWindow(range.start, range.end, hourlyUntil, coverage?.start), zone)
+		);
 	});
 
 	$effect(() => {

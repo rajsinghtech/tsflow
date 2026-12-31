@@ -89,6 +89,7 @@ Off unless you set it. See [Internal access control](../README.md#internal-acces
 | `TSFLOW_SQLITE_CACHE_MB` | `1024` | SQLite page cache of the writer connection. Read connections keep about 40 MiB each. |
 | `TSFLOW_SQLITE_MMAP_MB` | `1024` | SQLite `mmap_size` for every connection. `0` turns mmap off. |
 | `TSFLOW_RETENTION` | `720h` (API), off (S3, GCS) | `0` turns cleanup off. Logs and objects older than this are not imported. A tailnets file entry can override it with `retention`. |
+| `TSFLOW_MINUTE_RETENTION` | off | Keeps per-minute pair data this long and hourly rollups until `TSFLOW_RETENTION`. At least `1h`. A tailnets file entry can override it with `minute_retention`. See [Tiered retention](tiered-retention.md). |
 
 ## Configuration audit logs
 
