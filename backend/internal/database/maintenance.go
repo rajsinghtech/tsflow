@@ -446,7 +446,7 @@ func (s *SQLiteStore) Cleanup(ctx context.Context, tailnetID string, retention t
 	); err != nil {
 		return 0, fmt.Errorf("failed to cleanup node_metadata: %w", err)
 	}
-	if err := s.commitWrite(tx, tailnetID); err != nil {
+	if err := s.commitPrune(tx, tailnetID, prunedBelow); err != nil {
 		return 0, fmt.Errorf("failed to commit cleanup: %w", err)
 	}
 	// finishHourRollupPrune deleted every hour before the cutoff's hour and
@@ -505,10 +505,11 @@ func (s *SQLiteStore) cleanupSlice(ctx context.Context, tailnetID string, cutoff
 	if err := deferHourRollups(ctx, tx, tailnetID, upTo); err != nil {
 		return 0, false, err
 	}
-	if err := s.commitWrite(tx, tailnetID); err != nil {
+	below := (upTo/hourSeconds)*hourSeconds + hourSeconds
+	if err := s.commitPrune(tx, tailnetID, below); err != nil {
 		return 0, false, fmt.Errorf("failed to commit cleanup: %w", err)
 	}
-	s.hourCache.invalidateBelow(tailnetID, (upTo/hourSeconds)*hourSeconds+hourSeconds)
+	s.hourCache.invalidateBelow(tailnetID, below)
 	return total, upTo >= cutoff, nil
 }
 

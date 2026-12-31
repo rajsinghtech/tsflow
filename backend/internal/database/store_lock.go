@@ -57,6 +57,7 @@ func (s *SQLiteStore) commitWrite(tx *sql.Tx, tailnetID string) error {
 // tailnet: every write commits through commitWrite with its own tailnet ID.
 type commitSeq struct {
 	started, finished atomic.Uint64
+	prune             pruneSeq
 }
 
 func (s *SQLiteStore) commitSeqFor(tailnetID string) *commitSeq {

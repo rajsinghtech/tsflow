@@ -331,6 +331,42 @@ func TestGraphReadOverlappingDeferredSlice(t *testing.T) {
 	assertReadsMatchMinutes(t, store)
 }
 
+// A graph read that planned before a slice removed one whole hour and
+// deferred the next must not mix the two states.
+func TestGraphReadOverlappingSliceAcrossHours(t *testing.T) {
+	ctx := context.Background()
+	prev := cleanupSliceSeconds
+	cleanupSliceSeconds = 1 << 40
+	t.Cleanup(func() { cleanupSliceSeconds = prev })
+	start, end := time.Unix(0, 0).UTC(), time.Unix(cleanupRollupBase+4*hourSeconds, 0).UTC()
+	for _, overlaps := range []int{1, 2} {
+		store := buildCleanupRollupStore(t, cleanupRollupBase+4*hourSeconds)
+		store.SetClosedHourCacheBytes(0)
+		cutoff := cleanupRollupBase + 20*minuteSeconds
+		left := overlaps
+		store.closedReadHook = func() {
+			if left == 0 {
+				return
+			}
+			left--
+			cutoff += 70 * minuteSeconds
+			runCleanupSlices(t, store, cutoff, 1, nil)
+		}
+		got, err := store.GetNodePairAggregates(ctx, DefaultTailnetID, start, end)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.closedReadHook = nil
+		want, err := store.legacyNodePairAggregates(ctx, DefaultTailnetID, start, end)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if left != 0 || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%d overlaps: read has %d pairs, want the %d left after retention", overlaps, len(got), len(want))
+		}
+	}
+}
+
 func TestHourPlanAboveFloor(t *testing.T) {
 	const h = hourSeconds
 	mark := 10*h + 20*minuteSeconds
