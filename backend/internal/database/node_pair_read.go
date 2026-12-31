@@ -111,7 +111,15 @@ func (s *SQLiteStore) readNodePairAggregates(ctx context.Context, tailnetID stri
 	if err != nil {
 		return nil, err
 	}
-	closedMinutes, openMinutes := splitClosedMinutes(plan.minutes, plan.mark)
+	minutes := plan.minutes
+	if plan.deferred {
+		// A stale hour span can start at the epoch. Bound it before
+		// splitClosedMinutes cuts it into fixed chunks.
+		if minutes, err = clampMinuteSpans(ctx, tx, tailnetID, minutes); err != nil {
+			return nil, err
+		}
+	}
+	closedMinutes, openMinutes := splitClosedMinutes(minutes, plan.mark)
 	spans := closedSpans(closedHours, closedMinutes)
 	grouped := make(map[pairGroupKey]*pairGroup)
 	var stable func() bool

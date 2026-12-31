@@ -358,6 +358,7 @@ func (s *SQLiteStore) ensureBackfillState(ctx context.Context) error {
 			protocol_bytes_bucket INTEGER NOT NULL DEFAULT -1,
 			hour_rollup_bucket INTEGER NOT NULL DEFAULT -1,
 			hour_rollup_legacy INTEGER NOT NULL DEFAULT 0,
+			hour_rollup_floor INTEGER NOT NULL DEFAULT 0,
 			completed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		) WITHOUT ROWID
 	`)
@@ -382,6 +383,7 @@ func (s *SQLiteStore) ensureBackfillState(ctx context.Context) error {
 	}{
 		{name: "hour_rollup_bucket", ddl: `ALTER TABLE backfill_state ADD COLUMN hour_rollup_bucket INTEGER NOT NULL DEFAULT -1`},
 		{name: "hour_rollup_legacy", ddl: `ALTER TABLE backfill_state ADD COLUMN hour_rollup_legacy INTEGER NOT NULL DEFAULT 0`},
+		{name: "hour_rollup_floor", ddl: `ALTER TABLE backfill_state ADD COLUMN hour_rollup_floor INTEGER NOT NULL DEFAULT 0`},
 	} {
 		exists, err := s.columnExists(ctx, "backfill_state", column.name)
 		if err != nil {
