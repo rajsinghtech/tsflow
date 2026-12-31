@@ -486,6 +486,7 @@ func TestObjectStoreBacklogAfterOutageStillIngestsNewestObjects(t *testing.T) {
 	source.cfg.Prefix = "network/"
 	source.cfg.Lookback = 15 * time.Minute
 	poller, db := newObjectStoreTestPoller(t, source, maxObjects)
+	poller.config.Retention = 0
 	ctx := context.Background()
 
 	if err := poller.pollObjectStore(ctx, cursor, end); err != nil {
@@ -495,14 +496,14 @@ func TestObjectStoreBacklogAfterOutageStillIngestsNewestObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(recent) != liveObjectShare(maxObjects) {
-		t.Fatalf("buckets after %s = %d, want %d from the newest objects", restart.Format(time.RFC3339), len(recent), liveObjectShare(maxObjects))
+	if len(recent) != liveObjectShare(maxObjects, 0) {
+		t.Fatalf("buckets after %s = %d, want %d from the newest objects", restart.Format(time.RFC3339), len(recent), liveObjectShare(maxObjects, 0))
 	}
 	state, err := db.store.GetPollState(ctx, database.DefaultTailnetID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstDeferred, _ := objectTime(objects[maxObjects-liveObjectShare(maxObjects)].key)
+	firstDeferred, _ := objectTime(objects[maxObjects-liveObjectShare(maxObjects, 0)].key)
 	if !state.LastPollEnd.Equal(firstDeferred) {
 		t.Fatalf("poll cursor = %v, want the oldest deferred object %v", state.LastPollEnd, firstDeferred)
 	}
@@ -541,24 +542,24 @@ func TestSelectObjectsSplitsBudgetOnlyWithBacklog(t *testing.T) {
 		pending[i] = flowObject{key: strconv.Itoa(i), logTime: base.Add(time.Duration(i) * 5 * time.Minute)}
 	}
 
-	selected, deferredAt := selectObjects(pending[:4], 4)
+	selected, deferredAt := selectObjects(pending[:4], 4, liveObjectShare(4, 0))
 	if len(selected) != 4 || !deferredAt.IsZero() {
 		t.Fatalf("no backlog: selected %d, deferred at %v; want all 4 and none deferred", len(selected), deferredAt)
 	}
 
-	selected, deferredAt = selectObjects(pending, 4)
+	selected, deferredAt = selectObjects(pending, 4, liveObjectShare(4, 0))
 	var keys []string
 	for _, obj := range selected {
 		keys = append(keys, obj.key)
 	}
-	if got := strings.Join(keys, ","); got != "0,1,8,9" {
-		t.Fatalf("selected %s, want the two oldest and the two newest (0,1,8,9)", got)
+	if got := strings.Join(keys, ","); got != "8,9,0,1" {
+		t.Fatalf("selected %s, want the two newest and then the two oldest (8,9,0,1)", got)
 	}
 	if !deferredAt.Equal(pending[2].logTime) {
 		t.Fatalf("deferred at %v, want %v", deferredAt, pending[2].logTime)
 	}
 
-	selected, deferredAt = selectObjects(pending, 1)
+	selected, deferredAt = selectObjects(pending, 1, liveObjectShare(1, 0))
 	if len(selected) != 1 || selected[0].key != "0" || !deferredAt.Equal(pending[1].logTime) {
 		t.Fatalf("budget of one: selected %+v, deferred at %v; want only the oldest", selected, deferredAt)
 	}

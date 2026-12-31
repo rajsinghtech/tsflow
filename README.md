@@ -414,7 +414,7 @@ Startup fails when the settings disagree. Header mode without trusted CIDRs is r
 | `TSFLOW_S3_SECRET_ACCESS_KEY` | S3 secret access key | - |
 | `TSFLOW_S3_PATH_STYLE` | Path-style bucket addressing | `true`, `false` with `aws_default` |
 | `TSFLOW_S3_LOOKBACK` | Object-store listing overlap for late objects | `15m` |
-| `TSFLOW_S3_MAX_OBJECTS_PER_POLL` | Max objects imported per poll cycle | `500` |
+| `TSFLOW_S3_MAX_OBJECTS_PER_POLL` | Max objects imported per poll cycle. While a larger backlog is pending, the next cycle starts right away, one tailnet at a time. | `500` |
 
 The older S3 names still work when the `TSFLOW_S3_*` name is unset: `TAILSCALE_LOGS_S3_*`, `AWS_ENDPOINT_URL`, `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and lower-case `endpoint` and `region`. With no backend set, an endpoint plus keys still means `s3`. Every variable also accepts a `VITE_` prefix. See [docs/environment.md](docs/environment.md#older-names-that-still-work).
 

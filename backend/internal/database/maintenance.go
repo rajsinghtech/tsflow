@@ -192,21 +192,43 @@ func (s *SQLiteStore) MarkObjectMetadataHydrated(ctx context.Context, tailnetID 
 	return nil
 }
 
-func upsertNodeMetadataTx(ctx context.Context, tx *sql.Tx, tailnetID string, nodes []NodeMetadata) error {
-	if len(nodes) == 0 {
-		return nil
-	}
-	stmt, err := tx.PrepareContext(ctx, `
+const insertNodeMetadataSQL = `
 		INSERT INTO node_metadata (tailnet_id, node_id, name, hostname, owner, ips, tags, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-		ON CONFLICT(tailnet_id, node_id) DO UPDATE SET
+		ON CONFLICT(tailnet_id, node_id) DO UPDATE SET `
+
+const upsertNodeMetadataSQL = insertNodeMetadataSQL + `
 			name = CASE WHEN excluded.name != '' THEN excluded.name ELSE node_metadata.name END,
 			hostname = CASE WHEN excluded.hostname != '' THEN excluded.hostname ELSE node_metadata.hostname END,
 			owner = CASE WHEN excluded.owner != '' THEN excluded.owner ELSE node_metadata.owner END,
 			ips = CASE WHEN excluded.ips != '[]' THEN excluded.ips ELSE node_metadata.ips END,
 			tags = CASE WHEN excluded.tags != '[]' THEN excluded.tags ELSE node_metadata.tags END,
 			updated_at = CURRENT_TIMESTAMP
-	`)
+	`
+
+// fillNodeMetadataSQL keeps every stored value that is set.
+const fillNodeMetadataSQL = insertNodeMetadataSQL + `
+			name = CASE WHEN COALESCE(node_metadata.name, '') = '' THEN excluded.name ELSE node_metadata.name END,
+			hostname = CASE WHEN COALESCE(node_metadata.hostname, '') = '' THEN excluded.hostname ELSE node_metadata.hostname END,
+			owner = CASE WHEN COALESCE(node_metadata.owner, '') = '' THEN excluded.owner ELSE node_metadata.owner END,
+			ips = CASE WHEN COALESCE(node_metadata.ips, '[]') IN ('[]', 'null') THEN excluded.ips ELSE node_metadata.ips END,
+			tags = CASE WHEN COALESCE(node_metadata.tags, '[]') IN ('[]', 'null') THEN excluded.tags ELSE node_metadata.tags END,
+			updated_at = CURRENT_TIMESTAMP
+	`
+
+func upsertNodeMetadataTx(ctx context.Context, tx *sql.Tx, tailnetID string, nodes []NodeMetadata) error {
+	return writeNodeMetadataTx(ctx, tx, upsertNodeMetadataSQL, tailnetID, nodes)
+}
+
+func fillNodeMetadataTx(ctx context.Context, tx *sql.Tx, tailnetID string, nodes []NodeMetadata) error {
+	return writeNodeMetadataTx(ctx, tx, fillNodeMetadataSQL, tailnetID, nodes)
+}
+
+func writeNodeMetadataTx(ctx context.Context, tx *sql.Tx, query, tailnetID string, nodes []NodeMetadata) error {
+	if len(nodes) == 0 {
+		return nil
+	}
+	stmt, err := tx.PrepareContext(ctx, query)
 	if err != nil {
 		return fmt.Errorf("failed to prepare node metadata upsert: %w", err)
 	}
