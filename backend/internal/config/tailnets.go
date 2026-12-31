@@ -202,6 +202,9 @@ func parseTailnetsFile(path string, global *Config) ([]TailnetSpec, error) {
 		seen[spec.ID] = struct{}{}
 		specs = append(specs, spec)
 	}
+	if err := checkDistinctFlowSources(specs, global); err != nil {
+		return nil, fmt.Errorf("TSFLOW_TAILNETS_FILE: %w", err)
+	}
 	if failed == len(specs) {
 		return nil, fmt.Errorf("TSFLOW_TAILNETS_FILE: no tailnet could be set up: %w", firstFailure)
 	}
@@ -490,6 +493,11 @@ func (e tailnetFileEntry) finish(where string, spec TailnetSpec, global *Config)
 	spec.Retention = e.Retention
 	spec.InitialBackfill = e.InitialBackfill
 	spec.MinuteRetention = e.MinuteRetention
+	if e.Retention != nil {
+		if err := checkRetention(where+" retention", *e.Retention); err != nil {
+			return TailnetSpec{}, err
+		}
+	}
 	if e.MinuteRetention != nil {
 		if err := checkMinuteRetention(where+" minute_retention", *e.MinuteRetention); err != nil {
 			return TailnetSpec{}, err

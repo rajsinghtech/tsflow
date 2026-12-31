@@ -370,6 +370,7 @@ var v162Shapes = []struct {
 	{"s3 without api credentials", with(s3Static, "TSFLOW_FLOW_BACKEND", "s3")},
 	{"s3 auto detected", with(s3Static, "TAILSCALE_API_KEY", "k")},
 	{"s3 auto detected default bucket", env("TAILSCALE_API_KEY", "k", "TSFLOW_S3_ENDPOINT", "https://s3.example.test", "TSFLOW_S3_ACCESS_KEY_ID", "a", "TSFLOW_S3_SECRET_ACCESS_KEY", "s")},
+	{"s3 default bucket on aws", env("TSFLOW_S3_ENDPOINT", "https://s3.us-west-2.amazonaws.com", "AWS_ACCESS_KEY_ID", "a", "AWS_SECRET_ACCESS_KEY", "s")},
 	{"s3 path style off", with(s3Static, "TSFLOW_FLOW_BACKEND", "s3", "TSFLOW_S3_PATH_STYLE", "false")},
 	{"s3 path style garbage", with(s3Static, "TSFLOW_FLOW_BACKEND", "s3", "TSFLOW_S3_PATH_STYLE", "maybe")},
 	{"s3 retention set", with(s3Static, "TSFLOW_FLOW_BACKEND", "s3", "TSFLOW_RETENTION", "720h")},
@@ -422,6 +423,7 @@ var v162Shapes = []struct {
 // v180Rejected are shapes v1.6.2 accepted that v1.8.0 refuses on purpose.
 var v180Rejected = map[string]string{
 	"tsnet funnel and state dir": "TSFLOW_FUNNEL",
+	"s3 default bucket on aws":   "TSFLOW_S3_BUCKET",
 	"s3 path style garbage":      "TSFLOW_S3_PATH_STYLE",
 }
 
@@ -517,6 +519,10 @@ func TestV162ConfigShapesBehaveTheSame(t *testing.T) {
 
 			// Poller settings match the v1.6.2 startup path.
 			want := old.poller()
+			if old.Retention == "" {
+				// v1.8.0 keeps 30 days on every backend.
+				want.Retention = 30 * 24 * time.Hour
+			}
 			pc, err := services.PollerConfigFrom(cur)
 			if err != nil {
 				t.Fatalf("PollerConfigFrom: %v", err)

@@ -19,6 +19,10 @@ type FlowSource struct {
 	RoleARN              string
 	WebIdentityTokenFile string
 	UsePathStyle         bool
+	// BucketDefaulted marks Bucket as the built-in name, which only
+	// self-hosted S3-compatible stores may use. On AWS and GCS bucket names
+	// are global.
+	BucketDefaulted bool
 }
 
 func (c *Config) processFlowSource() (FlowSource, error) {
@@ -43,6 +47,7 @@ func (c *Config) processFlowSource() (FlowSource, error) {
 		RoleARN:              strings.TrimSpace(c.FlowObjectStoreRoleARN),
 		WebIdentityTokenFile: strings.TrimSpace(c.FlowObjectStoreWebIdentityTokenFile),
 		UsePathStyle:         c.FlowObjectStorePathStyle,
+		BucketDefaulted:      c.bucketDefaulted,
 	}, nil
 }
 
@@ -59,6 +64,7 @@ func (s TailnetSpec) ResolveFlow(base FlowSource) FlowSource {
 	}
 	if s.Bucket != "" {
 		out.Bucket = s.Bucket
+		out.BucketDefaulted = false
 	}
 	if s.Region != "" {
 		out.Region = s.Region
@@ -80,6 +86,10 @@ func (s TailnetSpec) ResolveFlow(base FlowSource) FlowSource {
 	}
 	if out.Backend == FlowBackendGCS && out.Auth == "" {
 		out.Auth = ObjectStoreAuthGCSADC
+	}
+	if out.BucketDefaulted && (out.Backend == FlowBackendGCS || out.Auth == ObjectStoreAuthAWSDefault ||
+		(out.Backend == FlowBackendS3 && cloudProvider(out.Backend, out.Endpoint) != "")) {
+		out.Bucket = ""
 	}
 	// Path style follows the auth mode only when this entry changes the
 	// backend or the auth mode. An explicit TSFLOW_S3_PATH_STYLE wins.
@@ -126,6 +136,15 @@ func validateTailnetFlow(where string, spec TailnetSpec, global *Config) error {
 		return fmt.Errorf("%s s3_auth must be static, aws_default, or gcs_adc", where)
 	}
 	if !spec.hasFlowOverride() {
+		if global != nil && global.bucketDefaulted {
+			base, err := global.processFlowSource()
+			if err != nil {
+				return err
+			}
+			if flow := spec.ResolveFlow(base); flow.Bucket == "" && (flow.Backend == FlowBackendGCS || flow.Backend == FlowBackendS3) {
+				return fmt.Errorf("%s needs a bucket: set bucket on the entry or TSFLOW_S3_BUCKET", where)
+			}
+		}
 		return nil
 	}
 	if spec.FlowBackend == FlowBackendAPI || spec.FlowBackend == FlowBackendOff {

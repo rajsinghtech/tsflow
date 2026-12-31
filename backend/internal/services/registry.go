@@ -50,8 +50,8 @@ func PollerConfigFrom(cfg *config.Config) (PollerConfig, error) {
 	if pc.PollInterval, err = time.ParseDuration(cfg.PollInterval); err != nil {
 		return PollerConfig{}, fmt.Errorf("TSFLOW_POLL_INTERVAL: %w", err)
 	}
-	if pc.InitialBackfill, err = time.ParseDuration(cfg.InitialBackfill); err != nil {
-		return PollerConfig{}, fmt.Errorf("TSFLOW_INITIAL_BACKFILL: %w", err)
+	if pc.InitialBackfill, err = config.ParseInitialBackfill(cfg.InitialBackfill); err != nil {
+		return PollerConfig{}, err
 	}
 	if strings.TrimSpace(cfg.PollDelay) != "" {
 		if pc.PollDelay, err = time.ParseDuration(strings.TrimSpace(cfg.PollDelay)); err != nil {
@@ -59,8 +59,8 @@ func PollerConfigFrom(cfg *config.Config) (PollerConfig, error) {
 		}
 	}
 	if cfg.Retention != "" {
-		if pc.Retention, err = time.ParseDuration(cfg.Retention); err != nil {
-			return PollerConfig{}, fmt.Errorf("TSFLOW_RETENTION: %w", err)
+		if pc.Retention, err = config.ParseRetention(cfg.Retention); err != nil {
+			return PollerConfig{}, err
 		}
 	}
 	if pc.MinuteRetention, err = config.ParseMinuteRetention(cfg.MinuteRetention); err != nil {
@@ -69,9 +69,6 @@ func PollerConfigFrom(cfg *config.Config) (PollerConfig, error) {
 	pc.FlowBackend, err = cfg.EffectiveFlowBackend()
 	if err != nil {
 		return PollerConfig{}, err
-	}
-	if (pc.FlowBackend == config.FlowBackendS3 || pc.FlowBackend == config.FlowBackendGCS) && cfg.Retention == "" {
-		pc.Retention = 0
 	}
 	if pc.Retention > 0 && pc.MinuteRetention >= pc.Retention {
 		return PollerConfig{}, fmt.Errorf("TSFLOW_MINUTE_RETENTION (%s) must be shorter than TSFLOW_RETENTION (%s)", pc.MinuteRetention, pc.Retention)

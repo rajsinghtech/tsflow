@@ -14,10 +14,15 @@ const AuditViewersAll = "*"
 
 // validateAuditAccess refuses audit settings whose viewer list would be
 // ignored, and audit data served openly without saying so.
-func (c *Config) validateAuditAccess() error {
+func (c *Config) validateAuditAccess(tailnets []TailnetSpec) error {
 	a, err := LoadAudit("")
 	if err != nil {
 		return err
+	}
+	if a.Enabled {
+		if err := CheckDistinctAuditSources(tailnets, a.Default); err != nil {
+			return err
+		}
 	}
 	all := false
 	for _, v := range a.Viewers {

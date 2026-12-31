@@ -210,6 +210,13 @@ func main() {
 	if err != nil {
 		log.Fatalf("Configuration error: %v", err)
 	}
+	if err := services.CheckRetentionDefault(ctx, store, cfg, tailnets, pollerConfig, time.Now()); err != nil {
+		store.Close()
+		log.Fatalf("Configuration error: %v", err)
+	}
+	if path, age, ok := store.MigrationBackup(); ok && pollerConfig.Retention > 0 && age > pollerConfig.Retention {
+		log.Printf("Warning: the pre-migration backup %s is older than retention (%s) and still holds that data. Delete it if you no longer need it.", path, pollerConfig.Retention)
+	}
 	newRegistry := services.NewRegistry
 	if isolate, _ := config.LoadIsolateTailnetFailures(); isolate { // checked by cfg.Validate
 		newRegistry = services.NewIsolatingRegistry

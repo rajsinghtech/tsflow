@@ -146,7 +146,7 @@ tailnets:
 
 `s3_prefix` is optional. When it is omitted, the tailnet uses `TSFLOW_S3_PREFIX`. `prefix` is the same field. `api_url` and `oauth_scopes` are optional too. `display_name` is an optional label for the header switcher, such as `Lab`. The switcher shows it with the tailnet name and id underneath. `displayName` is the same field. Without it, the switcher shows the tailnet name with the id underneath, or the id when the tailnet name is an opaque Tailscale id. `oauth_scopes` is a comma-separated string or a list. An entry needs either `api_key_env` or `api_key_file`, or both OAuth client id and secret. Do not set both an environment variable and a file for the same secret. An `auth` block (`type: oauth`, `api_key`, or `wif`) is the other way to set credentials. Do not combine it with the flat credential fields. See [docs/workload-identity.md](docs/workload-identity.md).
 
-An entry can also say where its flow logs live. `flow_backend` is `api`, `s3`, `gcs`, or `off`. `bucket`, `region`, `endpoint`, and `s3_auth` (`static`, `aws_default`, or `gcs_adc`) override the matching process settings. A field that is left out inherits the process value, so existing files that only set `s3_prefix` stay valid. `role_arn` with `web_identity_token_file` assumes that AWS role from the OIDC token in the file (`AssumeRoleWithWebIdentity`). That client does not read `AWS_ROLE_ARN` or `AWS_WEB_IDENTITY_TOKEN_FILE`, so two tailnets can use two token files. Static object-store keys stay on the process.
+An entry can also say where its flow logs live. `flow_backend` is `api`, `s3`, `gcs`, or `off`. `bucket`, `region`, `endpoint`, and `s3_auth` (`static`, `aws_default`, or `gcs_adc`) override the matching process settings. A field that is left out inherits the process value, so existing files that only set `s3_prefix` stay valid. Two entries can't resolve to the same bucket and prefix, since both would ingest the same flows. `role_arn` with `web_identity_token_file` assumes that AWS role from the OIDC token in the file (`AssumeRoleWithWebIdentity`). That client does not read `AWS_ROLE_ARN` or `AWS_WEB_IDENTITY_TOKEN_FILE`, so two tailnets can use two token files. Static object-store keys stay on the process.
 
 ```yaml
 tailnets:
@@ -451,18 +451,18 @@ Startup fails when the settings disagree. Header mode without trusted CIDRs is r
 | `TSFLOW_DB_PATH` | SQLite database path | `./data/tsflow.db` |
 | `TSFLOW_SKIP_DB_BACKUP` | Skip the pre-migration database copy. Set `1` only when disk space is tight. | unset |
 | `TSFLOW_POLL_INTERVAL` | How often to import new flow logs | `5m` |
-| `TSFLOW_INITIAL_BACKFILL` | How far back to fetch logs on startup | `6h` |
+| `TSFLOW_INITIAL_BACKFILL` | How far back to fetch logs on the first start, as `6h` or `2d` | `6h` |
 | `TSFLOW_POLL_DELAY` | API backend only. Each poll fetches logs up to now minus this delay, because the logs API can publish a message a little after its logged time and a window is never re-read. Set `0` to poll up to now. S3 and GCS polling use `TSFLOW_S3_LOOKBACK` instead. | `2m` |
 | `TSFLOW_GRAPH_CACHE_MB` | Memory cap, in MiB, for the cache of closed hours that the graph view reads. Each cached hour stays until a late write or retention changes it, so wide live windows only read the current hour from disk. Each hour takes about 0.5 MiB at 1k nodes, 2.3 MiB at 5k and 9 MiB at 20k, so the default holds a full day at 20k nodes. Least-recently-used hours are evicted at the cap. Set `0` to disable. | `256` |
 | `TSFLOW_SQLITE_CACHE_MB` | SQLite page cache, in MiB, of the one writer connection. Each import upserts into the node_pairs indexes, so on a large database a small cache turns most rows into disk reads. It grows only as pages are read, up to the cap. Read connections keep about 40 MiB each. | `1024` |
 | `TSFLOW_SQLITE_MMAP_MB` | SQLite `mmap_size`, in MiB, for every connection. Mapped pages are the OS page cache, shared by all connections, so this is not multiplied per connection. Set `0` to disable. | `1024` |
-| `TSFLOW_RETENTION` | How long to keep flow data. Set `0` to disable cleanup. | `720h` for API mode, disabled for S3 mode |
+| `TSFLOW_RETENTION` | How long to keep flow data, as `720h` or `30d`. At least `1h`. Set `0` to disable cleanup. | `720h` |
 | `TSFLOW_MINUTE_RETENTION` | Keep per-minute pair data for this long and only hourly rollups before that. See [docs/tiered-retention.md](docs/tiered-retention.md). | off |
 | `TSFLOW_FLOW_BACKEND` | Flow backend: `api`, `s3`, or `gcs` | `api` |
 | `TSFLOW_S3_AUTH` | `static`, `aws_default`, or `gcs_adc` | `static` |
 | `TSFLOW_S3_ROLE_ARN` | Optional role to assume when auth is `aws_default`. With a web identity token file this is `AssumeRoleWithWebIdentity`. | - |
 | `TSFLOW_S3_WEB_IDENTITY_TOKEN_FILE` | OIDC token file used to assume `TSFLOW_S3_ROLE_ARN`. A tailnets entry can set its own file. | - |
-| `TSFLOW_S3_BUCKET` | S3/Garage bucket containing exported flow logs | `tailscale-logs` |
+| `TSFLOW_S3_BUCKET` | Bucket containing exported flow logs. Required for `gcs`, `aws_default`, and AWS or Google Cloud Storage endpoints. | `tailscale-logs` for self-hosted S3 |
 | `TSFLOW_S3_PREFIX` | Object prefix for network flow objects | `network/` |
 | `TSFLOW_S3_ENDPOINT` | S3-compatible endpoint URL | - |
 | `TSFLOW_S3_REGION` | S3 region. `aws_default` uses the SDK region. | `garage` |
@@ -671,6 +671,10 @@ There's a Grafana dashboard for all of it at [`k8s/monitoring/tsflow-dashboard.j
 - With access control on, `TSFLOW_ACCESS_LOG` defaults to `sensitive`. Set `off` to keep it off.
 - `TAILSCALE_API_URL` and `api_url` must use `https` unless they point at localhost.
 - tsnet mode with an OAuth secret requires `TSFLOW_TAGS` at startup, and only one of `TS_AUTHKEY`, `TS_CLIENT_SECRET` and `TS_CLIENT_ID` may be set.
+- S3 and GCS installs now keep 30 days of flow data by default. If that default would delete data an earlier release stored from S3 or GCS, the first start stops and asks you to set `TSFLOW_RETENTION`: `720h` accepts the default and `0` keeps everything.
+- `TSFLOW_RETENTION` and per-tailnet `retention` must be at least `1h`, or `0`.
+- `gcs`, `aws_default`, and static keys for AWS or Google Cloud Storage endpoints require a bucket name. Set `TSFLOW_S3_BUCKET` or `bucket` on each entry.
+- Two tailnets reading flow or audit logs from the same bucket and prefix stop startup. Give each its own prefix.
 
 ### Upgrading from 1.6
 
@@ -688,6 +692,8 @@ Things that behave a bit differently:
 - API polls stop 2 minutes behind now (`TSFLOW_POLL_DELAY`), so late log messages aren't missed. The newest 2 minutes show up one poll later.
 
 ### Rolling back to the previous release
+
+Before going back to 1.7, rewrite day counts such as `30d` in `TSFLOW_RETENTION` and `TSFLOW_INITIAL_BACKFILL` as hours (`720h`). 1.7 refuses to start with them.
 
 This release changes the SQLite schema. Before it does, startup writes a full copy of the database beside the live file. For `/app/data/tsflow.db` the copy is `/app/data/tsflow.db.pre-tailnet`. The log names that path. The copy needs about as much free disk as the database file, on top of the temporary space the migration uses while it rewrites tables.
 
