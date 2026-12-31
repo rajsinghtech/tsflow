@@ -331,7 +331,7 @@ func (h *Handlers) GetAggregatedFlowLogs(c *gin.Context) {
 		return
 	}
 
-	startTime, endTime, err := h.parseTimeRange(c)
+	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -340,7 +340,7 @@ func (h *Handlers) GetAggregatedFlowLogs(c *gin.Context) {
 	// Keep the public metadata aligned with the database's query-time bucket
 	// thresholds. The store owns the actual grouping policy.
 	duration := endTime.Sub(startTime)
-	bucketSize := bucketSizeForRange(startTime, endTime)
+	bucketSize := storedBucketSize(c, startTime, endTime)
 
 	var aggregates []database.NodePairAggregate
 	source := "database"
@@ -509,14 +509,14 @@ func (h *Handlers) GetAggregatedFlowLogs(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"flows": flows,
-		"metadata": gin.H{
+		"metadata": withHourlyOnly(c, gin.H{
 			"count":      len(flows),
 			"start":      startTime,
 			"end":        endTime,
 			"bucketSize": bucketSize,
 			"source":     source,
 			"truncated":  false,
-		},
+		}),
 	})
 }
 

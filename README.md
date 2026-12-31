@@ -417,6 +417,7 @@ Startup fails when the settings disagree. Header mode without trusted CIDRs is r
 | `TSFLOW_SQLITE_CACHE_MB` | SQLite page cache, in MiB, of the one writer connection. Each import upserts into the node_pairs indexes, so on a large database a small cache turns most rows into disk reads. It grows only as pages are read, up to the cap. Read connections keep about 40 MiB each. | `1024` |
 | `TSFLOW_SQLITE_MMAP_MB` | SQLite `mmap_size`, in MiB, for every connection. Mapped pages are the OS page cache, shared by all connections, so this is not multiplied per connection. Set `0` to disable. | `1024` |
 | `TSFLOW_RETENTION` | How long to keep flow data. Set `0` to disable cleanup. | `720h` for API mode, disabled for S3 mode |
+| `TSFLOW_MINUTE_RETENTION` | Keep per-minute pair data for this long and only hourly rollups before that. See [docs/tiered-retention.md](docs/tiered-retention.md). | off |
 | `TSFLOW_FLOW_BACKEND` | Flow backend: `api`, `s3`, or `gcs` | `api` |
 | `TSFLOW_S3_AUTH` | `static`, `aws_default`, or `gcs_adc` | `static` |
 | `TSFLOW_S3_ROLE_ARN` | Optional role to assume when auth is `aws_default`. With a web identity token file this is `AssumeRoleWithWebIdentity`. | - |

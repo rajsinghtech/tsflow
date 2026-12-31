@@ -23,6 +23,15 @@ func (s *SQLiteStore) NewestPairBucket(ctx context.Context, tailnetID string) (t
 		return time.Time{}, false, fmt.Errorf("failed to read newest bucket: %w", err)
 	}
 	if !bucket.Valid {
+		if s.tiered.Load() {
+			_, last, _, err := tierRange(ctx, s.db, tailnetID)
+			if err != nil {
+				return time.Time{}, false, err
+			}
+			if last.Valid {
+				return time.Unix(last.Int64, 0).UTC(), true, nil
+			}
+		}
 		return time.Time{}, false, nil
 	}
 	return time.Unix(bucket.Int64, 0).UTC(), true, nil

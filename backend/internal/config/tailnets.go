@@ -63,6 +63,9 @@ type TailnetSpec struct {
 	// Retention turns cleanup off.
 	Retention       *time.Duration
 	InitialBackfill *time.Duration
+	// MinuteRetention overrides TSFLOW_MINUTE_RETENTION. Zero turns tiered
+	// retention off for this tailnet.
+	MinuteRetention *time.Duration
 }
 
 // ServiceConfig returns the Tailscale client settings for this tailnet.
@@ -232,6 +235,7 @@ type tailnetFileEntry struct {
 	Audit                 *AuditSource
 	Retention             *time.Duration
 	InitialBackfill       *time.Duration
+	MinuteRetention       *time.Duration
 }
 
 type tailnetAuthBlock struct {
@@ -482,6 +486,12 @@ func (e tailnetFileEntry) finish(where string, spec TailnetSpec, global *Config)
 	spec.Audit = e.Audit
 	spec.Retention = e.Retention
 	spec.InitialBackfill = e.InitialBackfill
+	spec.MinuteRetention = e.MinuteRetention
+	if e.MinuteRetention != nil {
+		if err := checkMinuteRetention(where+" minute_retention", *e.MinuteRetention); err != nil {
+			return TailnetSpec{}, err
+		}
+	}
 	if e.InitialBackfill != nil && *e.InitialBackfill <= 0 {
 		return TailnetSpec{}, fmt.Errorf("%s initial_backfill must be positive", where)
 	}
@@ -556,6 +566,7 @@ var tailnetEntryFields = map[string]struct{}{
 	"audit":                    {},
 	"retention":                {},
 	"initial_backfill":         {},
+	"minute_retention":         {},
 }
 
 var tailnetAuthFields = map[string]struct{}{
@@ -746,6 +757,9 @@ func entryFromMap(fields map[string]any, index int) (tailnetFileEntry, error) {
 		return tailnetFileEntry{}, err
 	}
 	if entry.InitialBackfill, err = durationField(fields, "initial_backfill", where); err != nil {
+		return tailnetFileEntry{}, err
+	}
+	if entry.MinuteRetention, err = durationField(fields, "minute_retention", where); err != nil {
 		return tailnetFileEntry{}, err
 	}
 	return entry, nil

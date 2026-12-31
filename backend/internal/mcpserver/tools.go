@@ -393,7 +393,7 @@ func (s *Service) addTools(server *mcp.Server, v Viewer) {
 		out, err := s.getDevice(ctx, v, in)
 		return nil, out, err
 	})
-	addWindowedTool(s, server, &mcp.Tool{
+	addWindowedTool(s, v, server, &mcp.Tool{
 		Name:        "top_talkers",
 		Description: "Rank devices by traffic over a window using stored rollups. Filter by port, tag or user. Physical transport is excluded unless trafficTypes includes physical. A DERP relay is labeled DERP relay. scope defaults to the viewer's autoscope; scope=all includes every device in the permitted tailnet. A scoped view leaves out the internet stand-in and DERP relays, whose totals cover every device. The default window is the last hour and the default limit is 20.",
 		InputSchema: rankedInSchema,
@@ -402,7 +402,7 @@ func (s *Service) addTools(server *mcp.Server, v Viewer) {
 		out, err := s.topTalkers(ctx, v, in)
 		return nil, out, err
 	})
-	addWindowedTool(s, server, &mcp.Tool{
+	addWindowedTool(s, v, server, &mcp.Tool{
 		Name:        "top_pairs",
 		Description: "Rank device pairs by traffic over a window using stored rollups. Filter by port, tag or user, for example to find who used port 22. Physical transport is excluded unless trafficTypes includes physical. DERP relays are labeled DERP relay. scope defaults to the viewer's autoscope and hides pairs touching other devices; scope=all clears that filter. Tailnet allowlists still apply. The default window is the last hour and the default limit is 20. Pairs are unordered: src and dst are sorted by node id, not who started the connection.",
 		InputSchema: rankedInSchema,
@@ -411,7 +411,7 @@ func (s *Service) addTools(server *mcp.Server, v Viewer) {
 		out, err := s.topPairs(ctx, v, in)
 		return nil, out, err
 	})
-	addWindowedTool(s, server, &mcp.Tool{
+	addWindowedTool(s, v, server, &mcp.Tool{
 		Name:        "flows_between",
 		Description: "Summarize stored traffic between two endpoints, each a device id, hostname, name, IP, or CIDR. Returns bytes, flow counts, protocols, and destination ports for both directions. portsTruncated marks a flow whose port list is incomplete. An unknown hostname is an error. Filter by port, tag or user. Physical transport is excluded unless requested. scope defaults to the viewer's autoscope; scope=all allows any device in a permitted tailnet.",
 		InputSchema: flowsBetweenInSchema,
@@ -420,7 +420,7 @@ func (s *Service) addTools(server *mcp.Server, v Viewer) {
 		out, err := s.flowsBetween(ctx, v, in)
 		return nil, out, err
 	})
-	addWindowedTool(s, server, &mcp.Tool{
+	addWindowedTool(s, v, server, &mcp.Tool{
 		Name:        "device_peers",
 		Description: "List the busiest peers of one device over a window, using stored rollups. Filter peers by port, tag or user. device can also be a subnet or other address returned by top_talkers. Physical transport is excluded unless trafficTypes includes physical. scope defaults to the viewer's autoscope and omits other devices; scope=all clears that filter.",
 		InputSchema: deviceInSchema,
@@ -429,7 +429,7 @@ func (s *Service) addTools(server *mcp.Server, v Viewer) {
 		out, err := s.devicePeers(ctx, v, in)
 		return nil, out, err
 	})
-	addWindowedTool(s, server, &mcp.Tool{
+	addWindowedTool(s, v, server, &mcp.Tool{
 		Name:        "device_timeline",
 		Description: "Bytes over time for one device, or an address seen only in flows, split by traffic type. The default series are virtual, subnet, and exit. Physical transport is included only when requested. scope defaults to the viewer's autoscope; scope=all selects any device in a permitted tailnet. Buckets are one minute for windows up to 2 hours and one hour beyond that.",
 		InputSchema: timelineInSchema,
@@ -438,7 +438,7 @@ func (s *Service) addTools(server *mcp.Server, v Viewer) {
 		out, err := s.deviceTimeline(ctx, v, in)
 		return nil, out, err
 	})
-	addWindowedTool(s, server, &mcp.Tool{
+	addWindowedTool(s, v, server, &mcp.Tool{
 		Name:        "new_connections",
 		Description: "List pairs first seen in the window: present in the window and absent from the preceding lookback. Each pair has its bytes, flow count and firstSeen time; newest first, then busiest. Filter by tag or user. A device talking to itself is left out. Physical pairs are excluded unless requested. DERP relays are labeled DERP relay. scope defaults to the viewer's autoscope; scope=all includes every pair in the permitted tailnet. Results come from stored rollups. lookbackComplete is false when stored data starts after the lookback begins or part of the lookback is not ingested yet, so a pair listed as new may simply predate the data. Pairs are unordered: src and dst are sorted by node id, not who started the connection.",
 		InputSchema: newConnectionsInSchema,
@@ -447,7 +447,7 @@ func (s *Service) addTools(server *mcp.Server, v Viewer) {
 		out, err := s.newConnections(ctx, v, in)
 		return nil, out, err
 	})
-	addWindowedTool(s, server, &mcp.Tool{
+	addWindowedTool(s, v, server, &mcp.Tool{
 		Name:        "stats_overview",
 		Description: "Network-wide totals for a window: protocol bytes, traffic-type bytes, flows, distinct pairs, and active nodes. This matches the stats overview route. physicalBytes is kept separate. Protocol totals include physical traffic only when trafficTypes requests it. DERP region numbers are not counted as service ports.",
 		InputSchema: statsOverviewInSchema,

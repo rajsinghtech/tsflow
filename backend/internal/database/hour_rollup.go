@@ -131,6 +131,10 @@ func (s *SQLiteStore) snapshotHourPlan(ctx context.Context, tx *sql.Tx, tailnetI
 }
 
 func (s *SQLiteStore) hourPlanWith(ctx context.Context, q queryRower, tailnetID string, start, end, subdiv int64, planner func(start, end, mark int64) hourPlan) (hourPlan, error) {
+	start, end, subdiv, err := s.tieredBuckets(ctx, q, tailnetID, start, end, subdiv)
+	if err != nil {
+		return hourPlan{}, err
+	}
 	if subdiv > 0 && subdiv < hourSeconds {
 		return hourPlan{minutes: [][2]int64{{start, end}}}, nil
 	}

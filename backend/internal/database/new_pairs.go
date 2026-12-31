@@ -98,6 +98,13 @@ func (s *SQLiteStore) ListNewPairs(ctx context.Context, tailnetID string, start,
 	}
 	defer tx.Rollback()
 
+	// Inside the hourly tier the window starts on the hour, and the lookback
+	// ends there so that no hour counts on both sides.
+	until, err := s.hourlyUntil(ctx, tx, tailnetID)
+	if err != nil {
+		return nil, false, err
+	}
+	startUnix, endUnix = widenToHours(startUnix, endUnix, until)
 	windowPlan, err := s.hourPlan(ctx, tx, tailnetID, startUnix, endUnix, 0)
 	if err != nil {
 		return nil, false, err

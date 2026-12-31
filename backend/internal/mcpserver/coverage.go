@@ -22,16 +22,17 @@ var coverageSchemas sync.Map // reflect.Type -> *jsonschema.Schema
 // addWindowedTool registers a flow tool whose result carries tailnet, start
 // and end, and adds the handlers.DataCoverage fields to that result. Fields
 // the result already has are kept.
-func addWindowedTool[In, Out any](s *Service, server *mcp.Server, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+func addWindowedTool[In, Out any](s *Service, v Viewer, server *mcp.Server, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
 	tool.Description += coverageNote
 	tool.OutputSchema = coverageSchema[Out]()
 	mcp.AddTool(server, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, json.RawMessage, error) {
 		before := s.h.IngestSnapshot()
+		in, only := widenInput(ctx, s, v, in)
 		res, out, err := h(ctx, req, in)
 		if err != nil {
 			return res, nil, err
 		}
-		merged, err := s.withCoverage(ctx, before, out)
+		merged, err := s.withCoverage(ctx, before, only, out)
 		return res, merged, err
 	})
 }
@@ -60,7 +61,7 @@ func coverageSchema[Out any]() *jsonschema.Schema {
 	return cached.(*jsonschema.Schema)
 }
 
-func (s *Service) withCoverage(ctx context.Context, before handlers.IngestSnapshot, out any) (json.RawMessage, error) {
+func (s *Service) withCoverage(ctx context.Context, before handlers.IngestSnapshot, only *handlers.HourlyOnly, out any) (json.RawMessage, error) {
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return nil, err
@@ -78,7 +79,16 @@ func (s *Service) withCoverage(ctx context.Context, before handlers.IngestSnapsh
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
 	}
-	coverage, err := json.Marshal(s.h.WindowCoverage(ctx, before, window.Tailnet, window.Start, window.End))
+	asked, askedEnd := window.Start, window.End
+	if only != nil {
+		asked, askedEnd = only.RequestedStart, only.RequestedEnd
+	} else {
+		// The tier may have moved during the read.
+		_, _, only = s.h.HourlyOnlyWindow(ctx, window.Tailnet, window.Start, window.End)
+	}
+	covered := s.h.WindowCoverage(ctx, before, window.Tailnet, asked, askedEnd)
+	covered.HourlyOnly = only
+	coverage, err := json.Marshal(covered)
 	if err != nil {
 		return nil, err
 	}

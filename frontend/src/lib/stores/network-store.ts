@@ -2,6 +2,7 @@ import { writable, derived, get } from 'svelte/store';
 import type { Device, DeviceScope, NetworkLog, NetworkNode, NetworkLink } from '#lib/types';
 import { tailscaleService, type AggregatedFlow } from '#lib/services';
 import { convertAggregatedFlowsToNetworkLogs } from '#lib/utils/aggregate-logs';
+import { servedWindow } from '#lib/utils/hourly-only';
 import { processNetworkLogs } from '#lib/utils/network-processor';
 import { withLinkTotals } from '#lib/utils/node-link-totals';
 import { isValidIPv4, isIPv6 } from '#lib/utils/ip-utils';
@@ -288,7 +289,8 @@ export async function loadNetworkData(currentAttempt = 0) {
 		// on every refresh once the backend poller/importer is running.
 		const aggregatedData = await tailscaleService.getAggregatedFlows(start, end, undefined, signal);
 		devicesData = mergeSyntheticDevices(devicesData, aggregatedData.flows || []);
-		const graphLogs = convertAggregatedFlowsToNetworkLogs(aggregatedData.flows || [], start, end);
+		const served = servedWindow(start, end, aggregatedData.metadata?.hourlyOnly);
+		const graphLogs = convertAggregatedFlowsToNetworkLogs(aggregatedData.flows || [], served.start, served.end);
 		const viewerLogs = graphLogs;
 
 		if (signal.aborted) return;

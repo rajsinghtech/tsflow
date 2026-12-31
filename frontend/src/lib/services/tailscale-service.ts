@@ -1,5 +1,6 @@
 import type { RankedPair, RankedTalker, RankMetadata, RankQueryParams } from '#lib/analytics/rank-query';
 import { rankQueryPath } from '#lib/analytics/rank-query';
+import type { HourlyOnly } from '#lib/utils/hourly-only';
 import { api } from './api-service';
 import type { Device, NetworkLogsResponse, PortStat, TrafficStatsBucket, TrafficStatsSummary, NodeDetailStats } from '#lib/types';
 
@@ -16,6 +17,8 @@ export interface DataRange {
 	earliest: string;
 	latest: string;
 	count: number;
+	// Set with tiered retention: only hourly totals exist before this.
+	hourlyUntil?: string;
 }
 
 export interface AggregatedFlow {
@@ -56,6 +59,7 @@ export interface AggregatedFlowsResponse {
 		start: string;
 		end: string;
 		source: string;
+		hourlyOnly?: HourlyOnly;
 	};
 }
 
@@ -107,6 +111,7 @@ export interface BandwidthResponse {
 		start: string;
 		end: string;
 		bucketSeconds: number;
+		hourlyOnly?: HourlyOnly;
 	};
 }
 

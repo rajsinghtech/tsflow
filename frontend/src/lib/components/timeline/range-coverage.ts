@@ -1,5 +1,6 @@
 import { DEFAULT_WINDOW_MS, MIN_WINDOW_MS, formatWindow, type TrafficPoint } from './time-window';
 import { formatStamp, type RangeIntent, type TimeZoneMode } from './time-range-url';
+import type { HourlyWindow } from '#lib/utils/hourly-only';
 
 export interface Span {
 	start: number;
@@ -138,6 +139,16 @@ export function coverageNote(result: RangeCoverage, coverage: Span | null, zone:
 		tone: 'muted',
 		text: `Data for ${formatWindow(result.coveredMs)} of ${formatWindow(result.totalMs)}`,
 		detail
+	};
+}
+
+export function hourlyNote(window: HourlyWindow | null, zone: TimeZoneMode): CoverageNote | null {
+	if (!window) return null;
+	const until = formatStamp(new Date(window.until), zone);
+	return {
+		tone: 'muted',
+		text: 'Hourly data only',
+		detail: `Only hourly totals are kept before ${until}. Showing ${storedRangeLabel(window, zone)}.`
 	};
 }
 

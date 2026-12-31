@@ -24,7 +24,11 @@ func (s *SQLiteStore) FillMissingTrafficStats(ctx context.Context, tailnetID str
 		return nil, fmt.Errorf("invalid time range: start (%v) must be before end (%v)", start, end)
 	}
 
-	ranges := missingAggregatedRanges(primary, start, end)
+	lo, hi, bs, err := s.tieredBuckets(ctx, s.db, tailnetID, startUnix, endUnix, resolveBucketSize(endUnix-startUnix))
+	if err != nil {
+		return nil, err
+	}
+	ranges := missingRanges(primary, lo, hi, bs)
 	if len(ranges) == 0 {
 		return nil, nil
 	}
@@ -57,7 +61,10 @@ func missingAggregatedRanges(primary []TrafficStats, start, end time.Time) [][2]
 	if startUnix >= endUnix {
 		return nil
 	}
-	bs := resolveBucketSize(endUnix - startUnix)
+	return missingRanges(primary, startUnix, endUnix, resolveBucketSize(endUnix-startUnix))
+}
+
+func missingRanges(primary []TrafficStats, startUnix, endUnix, bs int64) [][2]int64 {
 	covered := make(map[int64]struct{}, len(primary))
 	for _, bucket := range primary {
 		covered[bucket.Bucket] = struct{}{}

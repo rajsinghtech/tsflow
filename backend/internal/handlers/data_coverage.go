@@ -15,10 +15,11 @@ import (
 
 // DataCoverage says whether stored flows cover a query window.
 type DataCoverage struct {
-	DataStart        *time.Time `json:"dataStart,omitempty" jsonschema:"Oldest stored minute for this tailnet. Absent when nothing is stored."`
-	DataEnd          *time.Time `json:"dataEnd,omitempty" jsonschema:"End of the newest stored minute for this tailnet. Absent when nothing is stored."`
-	Complete         bool       `json:"complete" jsonschema:"False when part of the window has no stored data because it is older than dataStart or has not been ingested yet. An empty or small result then does not mean there was no traffic."`
-	IncompleteReason string     `json:"incompleteReason,omitempty" jsonschema:"Why complete is false."`
+	DataStart        *time.Time  `json:"dataStart,omitempty" jsonschema:"Oldest stored minute for this tailnet. Absent when nothing is stored."`
+	DataEnd          *time.Time  `json:"dataEnd,omitempty" jsonschema:"End of the newest stored minute for this tailnet. Absent when nothing is stored."`
+	Complete         bool        `json:"complete" jsonschema:"False when part of the window has no stored data because it is older than dataStart or has not been ingested yet. An empty or small result then does not mean there was no traffic."`
+	IncompleteReason string      `json:"incompleteReason,omitempty" jsonschema:"Why complete is false."`
+	HourlyOnly       *HourlyOnly `json:"hourlyOnly,omitempty" jsonschema:"Present when part of the window is stored only as hourly totals. The result then covers whole hours in that part."`
 }
 
 func (h *Handlers) pollerFor(tailnetID string) *services.Poller {
