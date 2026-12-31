@@ -1002,7 +1002,7 @@ func (s *SQLiteStore) repairDeferredHourRollups(ctx context.Context, tailnetID s
 	if err := setHourFloor(ctx, tx, tailnetID, 0); err != nil {
 		return err
 	}
-	if err := s.commitWrite(tx, tailnetID); err != nil {
+	if err := s.commitPrune(tx, tailnetID, floor); err != nil {
 		return fmt.Errorf("failed to commit hourly rollup repair: %w", err)
 	}
 	s.hourCache.invalidateBelow(tailnetID, floor)

@@ -352,10 +352,6 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 	if len(objects) == 0 {
 		return 0, 0, end, nil
 	}
-	if len(objects) > s.cfg.MaxObjects {
-		log.Printf("Object-store poll found %d candidate objects; processing up to %d oldest un-ingested objects", len(objects), s.cfg.MaxObjects)
-	}
-
 	processedObjects := 0
 	processedFlows := 0
 	lastProcessed := start
@@ -364,7 +360,7 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 	// Select un-ingested objects after checking the ingestion guard. This keeps
 	// a timestamp-only cursor progressing even when more than MaxObjects share
 	// the same timestamp and the first page has already been seen.
-	selected := make([]flowObject, 0, minInt(len(objects), s.cfg.MaxObjects))
+	var pending []flowObject
 	for _, obj := range objects {
 		seen, err := p.store.IsObjectIngested(ctx, p.tailnetIDOrDefault(), obj.key)
 		if err != nil {
@@ -376,10 +372,12 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 			}
 			continue
 		}
-		if len(selected) >= s.cfg.MaxObjects {
-			break
-		}
-		selected = append(selected, obj)
+		pending = append(pending, obj)
+	}
+	selected, deferredAt := selectObjects(pending, s.cfg.MaxObjects)
+	if !deferredAt.IsZero() {
+		log.Printf("Object-store poll found %d un-ingested objects; processing the %d oldest and %d newest, resuming at %s",
+			len(pending), len(selected)-liveObjectShare(s.cfg.MaxObjects), liveObjectShare(s.cfg.MaxObjects), deferredAt.Format(time.RFC3339))
 	}
 
 	for _, obj := range selected {
@@ -462,8 +460,43 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 	if !blockedAt.IsZero() && blockedAt.Before(lastProcessed) {
 		lastProcessed = blockedAt
 	}
+	// Objects left for a later poll hold the cursor the same way.
+	if !deferredAt.IsZero() && deferredAt.Before(lastProcessed) {
+		lastProcessed = deferredAt
+	}
+	if processedObjects == 0 && firstReadErr == nil && deferredAt.IsZero() {
+		// Nothing new was found. Move the cursor forward; the lookback and
+		// the ingested-object guard still cover late objects.
+		lastProcessed = end
+	}
 
 	return processedObjects, processedFlows, lastProcessed, firstReadErr
+}
+
+// liveObjectShare is how much of one poll's object budget goes to the newest
+// objects when there is a backlog.
+func liveObjectShare(maxObjects int) int {
+	return maxObjects / 2
+}
+
+// selectObjects picks up to maxObjects of the un-ingested objects, which are
+// sorted oldest first. When more are pending than one poll may take, half
+// the budget goes to the newest objects and the rest continues the backlog
+// oldest first. Taking only the oldest meant that after an outage nothing
+// recent was written until the whole backlog had been replayed, and a
+// tailnet whose objects take about as long to ingest as they take to arrive
+// never reached the present. deferredAt is the time of the oldest object
+// left for a later poll; the cursor must not pass it.
+func selectObjects(pending []flowObject, maxObjects int) (selected []flowObject, deferredAt time.Time) {
+	if len(pending) <= maxObjects {
+		return pending, time.Time{}
+	}
+	live := liveObjectShare(maxObjects)
+	backlog := maxObjects - live
+	selected = make([]flowObject, 0, maxObjects)
+	selected = append(selected, pending[:backlog]...)
+	selected = append(selected, pending[len(pending)-live:]...)
+	return selected, pending[backlog].logTime
 }
 
 func (s *ObjectStoreSource) recordReadFailure(key string) int {
@@ -536,13 +569,6 @@ func objectMetadataIDs(nodes []database.NodeMetadata) []string {
 		}
 	}
 	return ids
-}
-
-func minInt(left, right int) int {
-	if left < right {
-		return left
-	}
-	return right
 }
 
 func (s *ObjectStoreSource) listObjects(ctx context.Context, start, end time.Time) ([]flowObject, error) {

@@ -68,12 +68,14 @@ func (s *SQLiteStore) GetNodePairAggregates(ctx context.Context, tailnetID strin
 	if s.nodePairReadHook != nil {
 		s.nodePairReadHook()
 	}
-	aggs, err := s.readNodePairAggregates(ctx, tailnetID, startUnix, endUnix, true)
-	if errors.Is(err, errSnapshotMoved) {
-		s.openReadFallbacks.Add(1)
-		return s.readNodePairAggregates(ctx, tailnetID, startUnix, endUnix, false)
-	}
-	return aggs, err
+	return s.readNodePairsConsistent(ctx, tailnetID, startUnix, endUnix, func() ([]NodePairAggregate, error) {
+		aggs, err := s.readNodePairAggregates(ctx, tailnetID, startUnix, endUnix, true)
+		if errors.Is(err, errSnapshotMoved) {
+			s.openReadFallbacks.Add(1)
+			return s.readNodePairAggregates(ctx, tailnetID, startUnix, endUnix, false)
+		}
+		return aggs, err
+	})
 }
 
 // readNodePairAggregates plans the window on one snapshot and reads it.

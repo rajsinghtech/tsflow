@@ -582,11 +582,6 @@ func (p *Poller) poll(ctx context.Context) error {
 func (p *Poller) pollObjectStore(ctx context.Context, start, end time.Time) error {
 	objects, flows, lastProcessed, pollErr := p.objectStore.Poll(ctx, p, start, end)
 
-	if objects == 0 && pollErr == nil {
-		// Move the cursor forward when no object exists yet. Object-store polling
-		// still applies a lookback and an ingested-object guard on the next pass.
-		lastProcessed = end
-	}
 	// CommitObjectIngest advances the cursor for newly ingested objects, but
 	// already-ingested objects do not need another aggregate commit. Persist the
 	// source cursor here as well so a restart does not repeatedly scan an old
