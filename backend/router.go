@@ -57,7 +57,7 @@ func newRouter(cfg *config.Config, handlerService *handlers.Handlers, requestWho
 	if promMetrics != nil {
 		router.Use(promMetrics.Middleware())
 	}
-	accessLogMode, err := config.LoadAccessLogMode()
+	accessLogMode, err := config.LoadAccessLogMode(cfg.Access.Enabled)
 	if err != nil {
 		return nil, fmt.Errorf("Configuration error: %w", err)
 	}
@@ -179,8 +179,8 @@ func newRouter(cfg *config.Config, handlerService *handlers.Handlers, requestWho
 	})
 
 	// Metrics normally get their own listener. Pointing TSFLOW_METRICS_ADDR
-	// at PORT serves /metrics next to the UI instead, outside /api and its
-	// access checks.
+	// at PORT serves /metrics next to the UI instead, which config allows
+	// only while access control is off.
 	if promMetrics != nil {
 		if cfg.MetricsSharesMainPort() {
 			router.GET("/metrics", gin.WrapH(promMetrics.Handler()))

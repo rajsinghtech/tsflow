@@ -23,13 +23,12 @@ func TestOmittedTailnetUsesOnlyGrantedTailnet(t *testing.T) {
 		{ID: "beta", Name: "beta.example", APIURL: server.URL, APIKey: "k"},
 		{ID: "gamma", Name: "gamma.example", APIURL: server.URL, APIKey: "k"},
 	})
-	extended := true
 	get := func(path string, granted ...string) (int, []byte) {
 		var allow access.Allow
 		allow.Add(config.Grant{Tailnets: granted})
 		router := gin.New()
 		router.Use(func(c *gin.Context) {
-			access.SetIdentity(c, access.Identity{Login: "ada@example.com", Allow: allow, ExtendedGrants: extended})
+			access.SetIdentity(c, access.Identity{Login: "ada@example.com", Allow: allow})
 		})
 		router.GET("/api/devices", h.GetDevices)
 		return serveFrom(router, http.MethodGet, path, "10.0.0.1:9", nil)
@@ -47,9 +46,5 @@ func TestOmittedTailnetUsesOnlyGrantedTailnet(t *testing.T) {
 	}
 	if code, body := get("/api/devices", "retired"); code != http.StatusForbidden {
 		t.Fatalf("no granted tailnet = %d %s", code, body)
-	}
-	extended = false
-	if code, body := get("/api/devices", "beta"); code != http.StatusBadRequest {
-		t.Fatalf("without extended grants = %d %s", code, body)
 	}
 }

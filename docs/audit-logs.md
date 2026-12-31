@@ -11,6 +11,8 @@ It is off by default. Nothing is read or stored until you turn it on.
 ## Turn it on
 
 ```sh
+TSFLOW_SERVE=true                                     # or header access mode
+TSFLOW_ACCESS_CAPABILITY=example.com/cap/tsflow       # access control must be on
 TSFLOW_AUDIT_ENABLED=true
 TSFLOW_AUDIT_VIEWERS=you@example.com,group:security   # who may read it
 TSFLOW_AUDIT_BACKEND=gcs                              # gcs, s3 or api
@@ -69,8 +71,10 @@ Audit data shows who did what, so it has its own permission:
 - With access control on, only those viewers get the Audit tab, the
   `/api/audit` routes and the MCP audit tools. Everyone else gets 403 and
   doesn't see the tab or the tools. An empty list allows nobody.
-- With access control off, anyone who can reach tsflow can read it, the
-  same as flow data.
+- `TSFLOW_AUDIT_VIEWERS=*` lets every caller read it.
+- With access control off, tsflow can't tell viewers apart, so `*` is the
+  only accepted value and anyone who can reach tsflow can read it. Any
+  other list, or none, stops startup.
 - A viewer's tailnet allowlist still applies.
 - With `TSFLOW_ACCESS_PLANE_HEADER`, only callers on the default plane (no
   plane header) can read audit data.

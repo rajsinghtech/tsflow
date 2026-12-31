@@ -7,9 +7,9 @@ TSFLOW_METRICS_ADDR=:9090
 ```
 
 - Off unless set. Nothing is registered or timed without it.
-- A bare port (`9090`) means every interface, same as `:9090`. Use `127.0.0.1:9090` to keep it local.
+- `:9090` means every interface. A bare port (`9090`) listens on the same address as tsflow itself, `127.0.0.1` by default for the binary and every interface in the container image or in tsnet mode. Use `127.0.0.1:9090` to keep it local.
 - It's its own plain HTTP listener that only answers `GET /metrics`. It never goes through access control, and in tsnet mode it isn't on the tailnet, so a cluster Prometheus can reach it the way probes reach `TSFLOW_HEALTH_PORT`.
-- If you point it at the UI port (`TSFLOW_METRICS_ADDR=:8080` with the default `PORT`), `/metrics` is served on the main listener instead, outside `/api` and its access checks. Only do that if anyone who can reach the UI may also read the metrics.
+- If you point it at the UI port (`TSFLOW_METRICS_ADDR=:8080` with the default `PORT`), `/metrics` is served on the main listener instead, outside `/api` and its access checks. Only do that if anyone who can reach the UI may also read the metrics. It is refused while access control is on.
 
 ## Metrics
 

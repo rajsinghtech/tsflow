@@ -104,6 +104,12 @@ type Config struct {
 	// MetricsTopTalkers is how many top devices /metrics lists by bytes
 	// (TSFLOW_METRICS_TOP_TALKERS). Empty or 0 means none.
 	MetricsTopTalkers string
+	// TsnetAuthKey and TsnetClientSecret register the tsnet node with a
+	// credential of its own.
+	TsnetAuthKey      string
+	TsnetClientSecret string
+	// invalidBools are boolean variables whose value did not parse.
+	invalidBools []string
 	// Access is opt-in tailnet identity. The zero value leaves requests open.
 	Access Access
 }
@@ -111,6 +117,14 @@ type Config struct {
 // Load loads configuration from environment variables
 // Supports both TAILSCALE_* and VITE_TAILSCALE_* prefixes for backwards compatibility
 func Load() *Config {
+	var invalidBools []string
+	boolEnv := func(name string) bool {
+		raw := strings.TrimSpace(os.Getenv(name))
+		if raw != "" && !validBool(raw) {
+			invalidBools = append(invalidBools, name)
+		}
+		return parseBool(raw, false)
+	}
 	cfg := &Config{
 		TailscaleAPIKey:            getEnvWithFallback("TAILSCALE_API_KEY"),
 		TailscaleTailnet:           getEnvWithDefault("TAILSCALE_TAILNET", "-"),
@@ -129,10 +143,10 @@ func Load() *Config {
 		Environment:                strings.ToLower(strings.TrimSpace(getEnvWithDefault("ENVIRONMENT", "production"))),
 		AllowedCORSOrigins:         parseCORSOrigins(getEnvWithFallback("ALLOWED_CORS_ORIGINS")),
 		TrustedProxies:             strings.TrimSpace(os.Getenv("TSFLOW_TRUSTED_PROXIES")),
-		TsnetServe:                 parseBool(os.Getenv("TSFLOW_SERVE"), false),
+		TsnetServe:                 boolEnv("TSFLOW_SERVE"),
 		TsnetHostname:              getEnvWithDefault("TSFLOW_HOSTNAME", "tsflow"),
 		TsnetTags:                  parseTags(os.Getenv("TSFLOW_TAGS")),
-		TsnetFunnel:                parseBool(os.Getenv("TSFLOW_FUNNEL"), false),
+		TsnetFunnel:                boolEnv("TSFLOW_FUNNEL"),
 		TsnetStateDir:              getEnvWithDefault("TSFLOW_STATE_DIR", filepath.Join(".", "data", "tsnet-state")),
 		TsnetClientID:              os.Getenv("TS_CLIENT_ID"),
 		TsnetIDToken:               os.Getenv("TS_ID_TOKEN"),
@@ -160,18 +174,27 @@ func Load() *Config {
 		Retention:                  getEnvWithFallback("TSFLOW_RETENTION"),
 		MinuteRetention:            getEnvWithFallback("TSFLOW_MINUTE_RETENTION"),
 		TailnetsFile:               strings.TrimSpace(os.Getenv("TSFLOW_TAILNETS_FILE")),
-		MCPEnabled:                 parseBool(os.Getenv("TSFLOW_MCP_ENABLED"), false),
+		MCPEnabled:                 boolEnv("TSFLOW_MCP_ENABLED"),
 		MetricsAddr:                strings.TrimSpace(os.Getenv("TSFLOW_METRICS_ADDR")),
-		MetricsTraffic:             parseBool(os.Getenv("TSFLOW_METRICS_TRAFFIC"), false),
+		MetricsTraffic:             boolEnv("TSFLOW_METRICS_TRAFFIC"),
 		MetricsTopTalkers:          strings.TrimSpace(os.Getenv("TSFLOW_METRICS_TOP_TALKERS")),
 	}
 	cfg.FlowObjectStoreWebIdentityTokenFile = strings.TrimSpace(getEnvWithFallback("TSFLOW_S3_WEB_IDENTITY_TOKEN_FILE"))
+	if value, ok := lookupNonEmpty("TSFLOW_S3_PATH_STYLE"); ok && !validBool(value) {
+		invalidBools = append(invalidBools, "TSFLOW_S3_PATH_STYLE")
+	}
+	cfg.invalidBools = invalidBools
+	cfg.TsnetAuthKey = strings.TrimSpace(firstEnv("TS_AUTHKEY", "TS_AUTH_KEY"))
+	cfg.TsnetClientSecret = strings.TrimSpace(os.Getenv("TS_CLIENT_SECRET"))
 	cfg.Access = cfg.loadAccess()
 	return cfg
 }
 
 // Validate validates the configuration
 func (c *Config) Validate() error {
+	if len(c.invalidBools) > 0 {
+		return fmt.Errorf("%s must be true or false", strings.Join(c.invalidBools, ", "))
+	}
 	hasAPIKey := c.TailscaleAPIKey != ""
 	hasOAuth := c.TailscaleOAuthClientID != "" && c.TailscaleOAuthClientSecret != ""
 	hasTsnetWIF := c.TsnetClientID != ""
@@ -206,6 +229,9 @@ func (c *Config) Validate() error {
 	}
 	if parsedAPIURL.Scheme != "http" && parsedAPIURL.Scheme != "https" {
 		return errors.New("TAILSCALE_API_URL must use http or https")
+	}
+	if err := requireSecureAPIURL("TAILSCALE_API_URL", parsedAPIURL); err != nil {
+		return err
 	}
 	if err := validateDuration("TSFLOW_POLL_INTERVAL", c.PollInterval, false); err != nil {
 		return err
@@ -279,9 +305,16 @@ func (c *Config) Validate() error {
 		return err
 	}
 
+	if err := c.validateAuditAccess(); err != nil {
+		return err
+	}
+	if _, err := LoadAccessLogMode(c.Access.Enabled); err != nil {
+		return err
+	}
+
 	if c.TsnetServe {
-		if !hasOAuth && !hasTsnetWIF {
-			return errors.New("TSFLOW_SERVE=true requires either OAuth credentials or workload identity federation (TS_CLIENT_ID)")
+		if err := c.validateTsnetCredential(hasOAuth, hasTsnetWIF); err != nil {
+			return err
 		}
 		if hasTsnetWIF {
 			sources := 0
@@ -571,6 +604,10 @@ func parseCORSOrigins(originsStr string) []string {
 		}
 	}
 	return origins
+}
+
+func validBool(value string) bool {
+	return parseBool(value, true) == parseBool(value, false)
 }
 
 func parseBool(value string, defaultValue bool) bool {

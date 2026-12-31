@@ -50,6 +50,9 @@ func main() {
 	if err := cfg.Validate(); err != nil {
 		log.Fatalf("Configuration error: %v", err)
 	}
+	for _, warning := range cfg.Warnings(os.Environ()) {
+		log.Printf("Warning: %s", warning)
+	}
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -366,6 +369,10 @@ func main() {
 		}
 		if cfg.TsnetClientID != "" {
 			log.Printf("tsnet auth: workload identity federation (TS_CLIENT_ID)")
+		} else if cfg.TsnetAuthKey != "" {
+			log.Printf("tsnet auth: auth key (TS_AUTHKEY)")
+		} else if cfg.TsnetClientSecret != "" {
+			log.Printf("tsnet auth: separate OAuth client secret (TS_CLIENT_SECRET)")
 		} else {
 			log.Printf("tsnet auth: OAuth client secret")
 		}

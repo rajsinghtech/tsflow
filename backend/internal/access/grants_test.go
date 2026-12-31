@@ -243,7 +243,7 @@ func TestExtendedGrantsOffKeepsGroupMatching(t *testing.T) {
 	resp = who("ada@example.com", "Ada", "ada.example.ts.net.", []string{"*"}, nil)
 	cfg.Autoscope = config.AccessAutoscopeGroups
 	ident, err := Resolve(grantRequest(nil), cfg, whois)
-	if err != nil || ident.ExtendedGrants || len(ident.DeviceScope.Owners) != 0 {
+	if err != nil || len(ident.DeviceScope.Owners) != 0 {
 		t.Fatalf("ident = %+v, err = %v", ident, err)
 	}
 }

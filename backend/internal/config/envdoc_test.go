@@ -12,11 +12,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/rajsinghtech/tsflow/backend/internal/config"
 )
 
 // envReaders are the calls whose string arguments are environment names.
 var envReaders = map[string]bool{
 	"Getenv":             true,
+	"boolEnv":            true,
 	"LookupEnv":          true,
 	"getEnvWithFallback": true,
 	"getEnvWithDefault":  true,
@@ -41,6 +44,15 @@ func TestEnvironmentDocCoversEveryVariable(t *testing.T) {
 	for _, name := range names {
 		if !strings.Contains(string(doc), "`"+name+"`") {
 			missing = append(missing, name)
+		}
+	}
+	known := map[string]bool{}
+	for _, name := range config.KnownEnv {
+		known[name] = true
+	}
+	for _, name := range names {
+		if strings.HasPrefix(name, "TSFLOW_") && !known[name] {
+			t.Errorf("config.KnownEnv is missing %s", name)
 		}
 	}
 	if len(missing) > 0 {

@@ -4,6 +4,8 @@ Every variable tsflow reads, with its default. `backend/internal/config/envdoc_t
 
 Nothing here is required beyond credentials: an API key or an OAuth client for the API backend, or bucket settings for S3 and GCS. Some defaults changed in 1.8; see [Upgrading from 1.7](../README.md#upgrading-from-17).
 
+Boolean settings take `true` or `false`, and any other value stops startup. tsflow warns about `TSFLOW_` variables it does not know.
+
 Any variable read through the config helpers also accepts a `VITE_` prefix, for example `VITE_TAILSCALE_API_KEY`. The unprefixed name wins when both are set. This is a leftover from the old frontend build and still works.
 
 ## Tailscale API
@@ -20,7 +22,7 @@ Any variable read through the config helpers also accepts a `VITE_` prefix, for 
 | `TAILSCALE_WIF_ID_TOKEN_FILE` | - | File with the OIDC token. |
 | `TAILSCALE_WIF_AUDIENCE` | - | Audience for asking the platform for a token. |
 | `TAILSCALE_TAILNET` | `-` | Tailnet name. `-` means the tailnet the credential belongs to. |
-| `TAILSCALE_API_URL` | `https://api.tailscale.com` | |
+| `TAILSCALE_API_URL` | `https://api.tailscale.com` | Must be `https`, except on localhost. |
 | `TSFLOW_TAILNETS_FILE` | - | YAML or JSON list of tailnets. Unset means one tailnet, id `default`, from the variables above. Don't set both. An entry's optional `display_name` labels it in the header switcher. An entry's `flow_backend: off` marks an audit-only tailnet and collects no flow logs for it. See [Several tailnets](../README.md#several-tailnets). |
 | `TSFLOW_ISOLATE_TAILNET_FAILURES` | `false` | `true` starts the other tailnets when one entry of the tailnets file cannot be set up, for example a missing token file. That entry shows as unhealthy and is retried every minute when only its credentials were missing. |
 
@@ -35,22 +37,24 @@ Any variable read through the config helpers also accepts a `VITE_` prefix, for 
 | `ALLOWED_CORS_ORIGINS` | - | Comma-separated exact origins. Wildcards and patterns are refused. Unset, production allows none and development allows loopback origins only. |
 | `TSFLOW_TRUSTED_PROXIES` | - | Proxy IPs or CIDRs allowed to set the client address with `X-Forwarded-For`. That address keys the rate limit (100 requests a minute) and shows in request logs. Unset means the TCP peer. |
 | `TSFLOW_MCP_ENABLED` | `false` | Serve a read-only MCP endpoint at `/mcp`. |
-| `TSFLOW_METRICS_ADDR` | - | Serve Prometheus metrics at `/metrics` on this address, for example `:9090`. Its own plain listener, never behind access control. Set it to `PORT` to share the UI listener. See [Metrics](metrics.md). |
+| `TSFLOW_METRICS_ADDR` | - | Serve Prometheus metrics at `/metrics` on this address, for example `:9090`. Its own plain listener, never behind access control. A bare port listens on the same address as `TSFLOW_LISTEN_ADDR`. Set it to `PORT` to share the UI listener, which is refused while access control is on. See [Metrics](metrics.md). |
 | `TSFLOW_METRICS_TRAFFIC` | `false` | Add traffic metrics: byte, packet and flow counters by traffic type and protocol, and the last 15 minutes by tag, user and port, top 20 each. Needs `TSFLOW_METRICS_ADDR`. See [Traffic metrics](metrics.md#traffic-metrics). |
 | `TSFLOW_METRICS_TOP_TALKERS` | `0` | List this many top devices by bytes over the last 15 minutes, up to 100. `0` lists none. Needs `TSFLOW_METRICS_ADDR`. |
 | `TSFLOW_LOG_LEVEL` | - | `debug` logs every denied request instead of one per peer and reason a minute. |
-| `TSFLOW_ACCESS_LOG` | `off` | Writes a JSON access log line per request to stdout with the caller's login, tailnet, time window, filters and MCP tool. `all` covers every `/api` and `/mcp` request. `sensitive` covers only audit, export and policy reads. |
+| `TSFLOW_ACCESS_LOG` | `sensitive` with access control on, else `off` | Writes a JSON access log line per request to stdout with the caller's login, tailnet, time window, filters and MCP tool. `all` covers every `/api` and `/mcp` request. `sensitive` covers only audit, export and policy reads. `off` turns it off. |
 
 ## tsnet serve mode
 
 | Variable | Default | Notes |
 |----------|---------|-------|
-| `TSFLOW_SERVE` | `false` | Run as a node on the tailnet. Needs OAuth or workload identity, not an API key. |
+| `TSFLOW_SERVE` | `false` | Run as a node on the tailnet. Needs OAuth, `TS_AUTHKEY`, `TS_CLIENT_SECRET` or workload identity. |
 | `TSFLOW_HOSTNAME` | `tsflow` | |
-| `TSFLOW_TAGS` | - | Comma-separated, for example `tag:tsflow`. |
+| `TSFLOW_TAGS` | - | Comma-separated, for example `tag:tsflow`. Required except with a plain auth key. |
 | `TSFLOW_FUNNEL` | - | No longer supported. `true` stops startup. |
 | `TSFLOW_STATE_DIR` | `./data/tsnet-state` | |
 | `TSFLOW_HEALTH_PORT` | - | Plain port serving only `/health` and `/ready`, for probes. Only with `TSFLOW_SERVE=true`. |
+| `TS_AUTHKEY` | - | Reusable, tagged auth key that registers the tsnet node. tsflow registers again on every start, so a single-use key fails after the first restart, and auth keys expire. Prefer `TS_CLIENT_SECRET` for long-running installs. `TS_AUTH_KEY` also works. |
+| `TS_CLIENT_SECRET` | - | Separate OAuth client secret with the `auth_keys` scope that registers the tsnet node, so the API credential can stay read-only. |
 | `TS_CLIENT_ID` | - | Federated client id for the tsnet node. |
 | `TS_ID_TOKEN` | - | Set exactly one of these three. |
 | `TS_ID_TOKEN_FILE` | - | Read once at startup. |
@@ -64,15 +68,15 @@ Off unless you set it. See [Internal access control](../README.md#internal-acces
 |----------|---------|-------|
 | `TSFLOW_ACCESS_MODE` | - | `tsnet` or `header`. |
 | `TSFLOW_ACCESS_CAPABILITY` | - | App capability name, for example `example.com/cap/tsflow`. |
-| `TSFLOW_ACCESS_GRANTS` | `required` | `identity` lets any known identity see every tailnet. With a grant map that limits tailnets it logs a warning, or is refused when extended grants are on. |
-| `TSFLOW_ACCESS_TRUSTED_PROXIES` | - | Required in header mode. Identity headers are read only from these CIDRs. |
+| `TSFLOW_ACCESS_GRANTS` | `required` | Setting it turns access control on. `identity` lets any known identity see every tailnet, and is refused with a grant map that limits tailnets. |
+| `TSFLOW_ACCESS_TRUSTED_PROXIES` | - | Required in header mode. Identity headers are read only from these CIDRs. `/0` is refused, and ranges wider than `/16` (IPv4) or `/48` (IPv6) log a warning. |
 | `TSFLOW_ACCESS_USER_HEADER` | `Tailscale-User-Login` | |
 | `TSFLOW_ACCESS_NAME_HEADER` | `Tailscale-User-Name` | |
 | `TSFLOW_ACCESS_CAPABILITY_HEADER` | `Tailscale-App-Capabilities` | |
 | `TSFLOW_ACCESS_GROUPS_HEADER` | - | Needs a group grant map. |
 | `TSFLOW_ACCESS_GROUP_GRANTS` | - | JSON map of group to grant. With extended grants a key can also be a login, a `tag:`, or `*` for every identified person. |
 | `TSFLOW_ACCESS_GROUP_GRANTS_FILE` | - | Same map from a file. Don't set both. |
-| `TSFLOW_ACCESS_EXTENDED_GRANTS` | `false` | `true` turns on login, `tag:` and `*` grant keys and plane-scoped grants, and lets data routes pick a viewer's only granted tailnet. |
+| `TSFLOW_ACCESS_EXTENDED_GRANTS` | `false` | `true` turns on login, `tag:` and `*` grant keys and plane-scoped grants. |
 | `TSFLOW_ACCESS_PLANE_HEADER` | - | Header naming the plane a request came through. A grant with `"plane"` matches only that plane, and one without matches only requests with no plane. Needs extended grants and `TSFLOW_ACCESS_LOCAL_WHOIS=off`. |
 | `TSFLOW_ACCESS_LOCAL_WHOIS` | `auto` | `auto`, `off`, or `require`. Header mode only. |
 | `TSFLOW_ACCESS_TAILSCALED_SOCKET` | tailscaled default | Setting it makes the socket required. |
@@ -100,7 +104,7 @@ Off unless `TSFLOW_AUDIT_ENABLED` is true. See [audit-logs.md](audit-logs.md).
 | Variable | Default | Notes |
 |----------|---------|-------|
 | `TSFLOW_AUDIT_ENABLED` | `false` | Turns on audit ingest, the `/api/audit` routes, the Audit tab, and the MCP audit tools. |
-| `TSFLOW_AUDIT_VIEWERS` | empty | Logins or groups (comma separated) who may read audit data when access control is on. Empty allows nobody. With access control off, everyone who can reach tsflow may read it. |
+| `TSFLOW_AUDIT_VIEWERS` | empty | Logins or groups (comma separated) who may read audit data when access control is on. Empty allows nobody. `*` allows every caller. With access control off, `*` is required and any other list is refused. |
 | `TSFLOW_AUDIT_DB_PATH` | `audit.db` next to `TSFLOW_DB_PATH` | A separate SQLite file, so audit writes never wait on flow writes. |
 | `TSFLOW_AUDIT_RETENTION` | `400d` | Accepts Go durations or whole days (`90d`). `0` turns cleanup off. |
 | `TSFLOW_AUDIT_POLL_INTERVAL` | `2m` | At least `10s`. |

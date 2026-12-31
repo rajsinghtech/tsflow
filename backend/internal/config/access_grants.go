@@ -71,7 +71,6 @@ func validateGrantMapUse(a Access) error {
 	}
 
 	inert := false
-	warned := false
 	for _, key := range keys {
 		grant := a.GroupGrants[key]
 		if !a.ExtGrants && (key == DefaultGrantKey || IsLoginGrantKey(key)) {
@@ -86,13 +85,6 @@ func validateGrantMapUse(a Access) error {
 		// Identity mode ignores the map. A map whose grants all allow every
 		// tailnet agrees with it and may exist only so groups are read.
 		if a.Grants == AccessGrantsIdentity && !grant.All {
-			if !a.ExtGrants {
-				if !warned {
-					log.Printf("Warning: TSFLOW_ACCESS_GRANTS=identity ignores the tailnet limits in the group grant map, so every identified caller sees every tailnet")
-					warned = true
-				}
-				continue
-			}
 			return fmt.Errorf("TSFLOW_ACCESS_GRANTS=identity would ignore the tailnet limit for %s in the group grant map; set TSFLOW_ACCESS_GRANTS=required or remove the limit", key)
 		}
 	}

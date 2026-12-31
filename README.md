@@ -217,7 +217,7 @@ By default one entry that cannot be set up, such as one whose token file is miss
 | `TAILSCALE_WIF_ID_TOKEN_FILE` | File containing that OIDC token. | - |
 | `TAILSCALE_WIF_AUDIENCE` | Audience used to request a platform token when no token is supplied. | - |
 | `TAILSCALE_TAILNET` | Tailnet name (`-` for auto-detect) | `-` |
-| `TAILSCALE_API_URL` | API endpoint | `https://api.tailscale.com` |
+| `TAILSCALE_API_URL` | API endpoint. Must be `https`, except on localhost. | `https://api.tailscale.com` |
 | `TSFLOW_TAILNETS_FILE` | YAML or JSON list of tailnets. Do not combine with the single-tailnet variables above. | - |
 
 #### Server Settings
@@ -250,7 +250,9 @@ TSFlow can embed a Tailscale node and serve itself directly on your tailnet, eli
 |----------|-------------|---------|
 | `TSFLOW_SERVE` | Enable tsnet serve mode | `false` |
 | `TSFLOW_HOSTNAME` | MagicDNS hostname on the tailnet | `tsflow` |
-| `TSFLOW_TAGS` | Comma-separated ACL tags (e.g. `tag:tsflow`) | - |
+| `TSFLOW_TAGS` | Comma-separated ACL tags (e.g. `tag:tsflow`). Required except with a plain auth key. | - |
+| `TS_CLIENT_SECRET` | Separate OAuth client secret with the `auth_keys` scope for the tsnet node | - |
+| `TS_AUTHKEY` | Reusable, tagged auth key for the tsnet node. tsflow registers again on every start, and auth keys expire, so prefer `TS_CLIENT_SECRET`. | - |
 | `TSFLOW_STATE_DIR` | tsnet state persistence directory | `./data/tsnet-state` |
 | `TSFLOW_HEALTH_PORT` | Also serve `GET /health` and `GET /ready`, and nothing else, on this plain port. For Kubernetes probes, which cannot reach the tailnet. Only valid with `TSFLOW_SERVE=true`. | - |
 
@@ -270,7 +272,7 @@ When `TS_CLIENT_ID` is set, tsflow uses WIF instead of OAuth `ClientSecret` for 
 tsnet WIF registers the embedded node only. API calls and the flow-log bucket have their own opt-in modes, described in [docs/workload-identity.md](docs/workload-identity.md). `TAILSCALE_AUTH=wif` is the API mode. `TSFLOW_S3_AUTH=aws_default` is the bucket mode. Leaving both unset keeps OAuth, API key, and static S3 keys.
 
 **Requirements:**
-- OAuth credentials with the `auth_keys` scope, or workload identity federation (API keys are not supported in tsnet mode)
+- A credential that can register the node: the API OAuth client with the `auth_keys` scope, a separate `TS_CLIENT_SECRET` or reusable `TS_AUTHKEY`, or workload identity federation. A separate credential lets the API one stay read-only, and also works with a tailnets file.
 - ACL tags must be allowed for the OAuth client or federated identity to register nodes
 
 **tsnet mode serves on both port 80 (HTTP) and port 443 (HTTPS).**
@@ -313,15 +315,15 @@ Everyone your tailnet policy lets reach that node can see all of its data. To li
 
 Access control is off unless you set it. With the variables below unset, every request behaves as it does today, including `GET /api/tailnets` and the data routes. Health checks stay open either way: `GET /health` and `GET /api/health`.
 
-When it is on, a viewer needs a Tailscale application capability, or membership in a mapped group, unless you set `TSFLOW_ACCESS_GRANTS=identity`. That setting is explicit: any resolved WhoIs identity, or a `Tailscale-User-Login` header from a trusted proxy, can see every configured tailnet, and no identity is 403. whoami and autoscope still work. Unset, or `required`, still requires a capability or a group grant, including when `TSFLOW_ACCESS_MODE` is set. `identity` ignores a grant map, so a map that limits tailnets logs a warning at startup, and is refused with `TSFLOW_ACCESS_EXTENDED_GRANTS=true`. The capability name is `TSFLOW_ACCESS_CAPABILITY`. The example below uses `example.com/cap/tsflow`. Each grant is a JSON object. The only field is optional:
+When it is on, a viewer needs a Tailscale application capability, or membership in a mapped group, unless you set `TSFLOW_ACCESS_GRANTS=identity`. That setting is explicit: any resolved WhoIs identity, or a `Tailscale-User-Login` header from a trusted proxy, can see every configured tailnet, and no identity is 403. whoami and autoscope still work. Unset, or `required`, still requires a capability or a group grant, including when `TSFLOW_ACCESS_MODE` is set. `identity` ignores a grant map, so a map that limits tailnets is refused with it. The capability name is `TSFLOW_ACCESS_CAPABILITY`. The example below uses `example.com/cap/tsflow`. Each grant is a JSON object. The only field is optional:
 
 ```json
 {"tailnets": ["default", "lab"]}
 ```
 
-Omit `tailnets`, or include `"*"`, to allow every configured tailnet id. Those ids are the ones from `TSFLOW_TAILNETS_FILE` (`default` when you use the single-tailnet environment variables). A request with no matching capability and no mapped group is `403` with `missing access grant`. `GET /api/tailnets` lists only the tailnets that grant allows. Other data routes return `403` for a tailnet the grant does not include. With `TSFLOW_ACCESS_EXTENDED_GRANTS=true`, when a viewer is granted exactly one configured tailnet, data routes use it if `tailnet` is omitted. If several grants match, the tailnet lists are unioned. One grant that allows every tailnet allows every tailnet.
+Omit `tailnets`, or include `"*"`, to allow every configured tailnet id. Those ids are the ones from `TSFLOW_TAILNETS_FILE` (`default` when you use the single-tailnet environment variables). A request with no matching capability and no mapped group is `403` with `missing access grant`. `GET /api/tailnets` lists only the tailnets that grant allows. Other data routes return `403` for a tailnet the grant does not include. When a viewer is granted exactly one configured tailnet, data routes use it if `tailnet` is omitted. If several grants match, the tailnet lists are unioned. One grant that allows every tailnet allows every tailnet.
 
-Identity is logged per request only when `TSFLOW_LOG_LEVEL=debug`.
+With access control on, tsflow writes an access log line naming the caller for each audit, export and policy read. Set `TSFLOW_ACCESS_LOG=all` to log every request or `off` to log none. `TSFLOW_LOG_LEVEL=debug` also logs identity per request.
 
 A denied request always logs one line with the reason, the TCP peer (`peer=`, the `r.RemoteAddr` that trusted-proxy checks use), the raw `X-Forwarded-For` value, and in header mode whether the peer matched `TSFLOW_ACCESS_TRUSTED_PROXIES` (`trusted_proxy=`). The client IP in the request log comes from `X-Forwarded-For` only when the peer is a trusted proxy (`TSFLOW_TRUSTED_PROXIES`), so it can differ from the peer. Each peer and reason pair is logged at most once a minute, or on every request with `TSFLOW_LOG_LEVEL=debug`. Identity headers are not logged.
 
@@ -436,7 +438,7 @@ env:
     value: user
 ```
 
-Startup fails when the settings disagree. Header mode without trusted CIDRs is rejected. A capability with neither `TSFLOW_SERVE` nor header mode is rejected. A groups header without a grant map is rejected.
+Startup fails when the settings disagree. Header mode without trusted CIDRs is rejected. A capability with neither `TSFLOW_SERVE` nor header mode is rejected. A groups header without a grant map is rejected. So are a trusted range of `/0` and `TSFLOW_ACCESS_GRANTS=required` with no grant source. A trusted range wider than `/16` logs a warning.
 
 `GET /api/whoami` returns the viewer when a grant matched. With access control off it returns `{"autoscope":"off"}`.
 
@@ -512,7 +514,7 @@ Physical traffic is left out unless `trafficTypes` includes `physical`. A DERP a
 
 ### Configuration audit logs
 
-Off by default. `TSFLOW_AUDIT_ENABLED=true` keeps a searchable copy of Tailscale's configuration audit log (logins, device approvals, tag and route changes, policy file edits, keys, settings) from a log-streaming bucket or the API. It adds an Audit tab with category filters, an activity chart, policy file diffs, key and settings overviews, device summaries, CSV and NDJSON export, a per-user page that answers "when did this person last log in?", links between audit events and flows, and the MCP tools `audit_search`, `audit_overview`, `device_audit` and `user_last_login`. Only logins and groups in `TSFLOW_AUDIT_VIEWERS` can read it when access control is on. See [docs/audit-logs.md](docs/audit-logs.md).
+Off by default. `TSFLOW_AUDIT_ENABLED=true` keeps a searchable copy of Tailscale's configuration audit log (logins, device approvals, tag and route changes, policy file edits, keys, settings) from a log-streaming bucket or the API. It adds an Audit tab with category filters, an activity chart, policy file diffs, key and settings overviews, device summaries, CSV and NDJSON export, a per-user page that answers "when did this person last log in?", links between audit events and flows, and the MCP tools `audit_search`, `audit_overview`, `device_audit` and `user_last_login`. Only logins and groups in `TSFLOW_AUDIT_VIEWERS` can read it. It needs access control, unless `TSFLOW_AUDIT_VIEWERS=*` opens it to everyone. See [docs/audit-logs.md](docs/audit-logs.md).
 
 ### MCP server
 
@@ -660,6 +662,15 @@ There's a Grafana dashboard for all of it at [`k8s/monitoring/tsflow-dashboard.j
 - `ENVIRONMENT` defaults to `production`, so loopback origins on other ports can no longer call the API cross-origin. List them in `ALLOWED_CORS_ORIGINS`, which accepts only exact origins.
 - Unknown command-line arguments are an error.
 - `docker-compose.yml` publishes on loopback only and no longer builds from source. `k8s/deployment.yaml` now runs with a restricted security context and asks for more memory.
+- Audit logs need access control. With it off, set `TSFLOW_AUDIT_VIEWERS=*` to keep serving them to everyone. A viewer list without access control stops startup.
+- `TSFLOW_ACCESS_GRANTS=required` now turns access control on. Remove it if you didn't mean to use access control.
+- `TSFLOW_ACCESS_GRANTS=identity` with a grant map that limits tailnets stops startup. Switch to `required` or remove the limits.
+- `TSFLOW_ACCESS_TRUSTED_PROXIES` refuses `0.0.0.0/0` and `::/0`.
+- Boolean settings such as `TSFLOW_SERVE` accept only `true`, `false`, `1`, `0`, `t` or `f`.
+- With access control on, `TSFLOW_METRICS_ADDR` can't share `PORT`. Use another port. A bare port such as `9090` now listens on the same address as tsflow; write `:9090` for every interface.
+- With access control on, `TSFLOW_ACCESS_LOG` defaults to `sensitive`. Set `off` to keep it off.
+- `TAILSCALE_API_URL` and `api_url` must use `https` unless they point at localhost.
+- tsnet mode with an OAuth secret requires `TSFLOW_TAGS` at startup, and only one of `TS_AUTHKEY`, `TS_CLIENT_SECRET` and `TS_CLIENT_ID` may be set.
 
 ### Upgrading from 1.6
 
