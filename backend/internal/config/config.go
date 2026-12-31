@@ -230,6 +230,9 @@ func (c *Config) Validate() error {
 		log.Println("Both API key and OAuth credentials provided. OAuth will take precedence.")
 	}
 
+	if _, err := LoadIsolateTailnetFailures(); err != nil {
+		return err
+	}
 	tailnets, err := c.ResolveTailnets()
 	if err != nil {
 		return err
