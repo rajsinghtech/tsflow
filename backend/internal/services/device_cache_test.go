@@ -128,29 +128,29 @@ func TestDeviceCache_UpsertNodeMetadata(t *testing.T) {
 	})
 
 	cache.UpsertNodeMetadata([]database.NodeMetadata{{
-		NodeID:   "n5ZfK4a5pz11CNTRL",
-		Name:     "garage.keiretsu.ts.net",
+		NodeID:   "nExample1CNTRL",
+		Name:     "garage.example.ts.net",
 		Hostname: "garage",
 		Owner:    "ops@example.com",
 		IPs:      []string{"100.64.1.2"},
 		Tags:     []string{"tag:storage"},
 	}})
 
-	if id := cache.ResolveIP("100.64.1.2"); id != "n5ZfK4a5pz11CNTRL" {
+	if id := cache.ResolveIP("100.64.1.2"); id != "nExample1CNTRL" {
 		t.Fatalf("expected raw node ID from metadata IP, got %s", id)
 	}
-	entry := cache.GetDevice("n5ZfK4a5pz11CNTRL")
+	entry := cache.GetDevice("nExample1CNTRL")
 	if entry == nil {
 		t.Fatal("expected node metadata entry")
 	}
-	if entry.Hostname != "garage" || entry.Name != "garage.keiretsu.ts.net" {
+	if entry.Hostname != "garage" || entry.Name != "garage.example.ts.net" {
 		t.Fatalf("unexpected node metadata entry: %+v", entry)
 	}
 }
 
 func TestPreferStableDeviceID(t *testing.T) {
-	canonical, alias := preferStableDeviceID("5973675649221043", "nAliceLaptop1CNTRL")
-	if canonical != "nAliceLaptop1CNTRL" || alias != "5973675649221043" {
+	canonical, alias := preferStableDeviceID("1000000000000001", "nAliceLaptop1CNTRL")
+	if canonical != "nAliceLaptop1CNTRL" || alias != "1000000000000001" {
 		t.Fatalf("canonical=%q alias=%q", canonical, alias)
 	}
 	canonical, alias = preferStableDeviceID("device-1", "")
@@ -163,7 +163,7 @@ func TestDeviceCache_MergesFlowMetadataIntoAPIDevice(t *testing.T) {
 	cache := NewDeviceCache()
 	cache.Update([]Device{{
 		ID:        "nAliceLaptop1CNTRL",
-		LegacyID:  "5973675649221043",
+		LegacyID:  "1000000000000001",
 		Name:      "laptop.example.ts.net",
 		Hostname:  "laptop",
 		User:      "alice@example.com",
@@ -173,14 +173,14 @@ func TestDeviceCache_MergesFlowMetadataIntoAPIDevice(t *testing.T) {
 
 	cache.UpsertFromFlowLogMetadata(map[string]any{
 		"srcNode": map[string]any{
-			"nodeId":    "5973675649221043",
+			"nodeId":    "1000000000000001",
 			"name":      "laptop.example.ts.net",
 			"user":      "alice@example.com",
 			"addresses": []any{"100.64.0.8"},
 		},
 	})
 	cache.UpsertNodeMetadata([]database.NodeMetadata{{
-		NodeID:   "5973675649221043",
+		NodeID:   "1000000000000001",
 		Name:     "laptop.example.ts.net",
 		Hostname: "laptop",
 		Owner:    "alice@example.com",
@@ -200,13 +200,13 @@ func TestDeviceCache_MergesFlowMetadataIntoAPIDevice(t *testing.T) {
 	if cache.ResolveIP("100.64.0.8") != "nAliceLaptop1CNTRL" {
 		t.Fatalf("ResolveIP = %s", cache.ResolveIP("100.64.0.8"))
 	}
-	byLegacy := cache.GetDevice("5973675649221043")
+	byLegacy := cache.GetDevice("1000000000000001")
 	byStable := cache.GetDevice("nAliceLaptop1CNTRL")
 	if byLegacy == nil || byStable == nil || byLegacy.ID != "nAliceLaptop1CNTRL" || byStable.ID != byLegacy.ID {
 		t.Fatalf("legacy and stable ids should resolve to one entry: legacy=%v stable=%v", byLegacy, byStable)
 	}
-	ids := cache.EquivalentIDs("5973675649221043")
-	if len(ids) != 2 || ids[0] != "nAliceLaptop1CNTRL" || ids[1] != "5973675649221043" {
+	ids := cache.EquivalentIDs("1000000000000001")
+	if len(ids) != 2 || ids[0] != "nAliceLaptop1CNTRL" || ids[1] != "1000000000000001" {
 		t.Fatalf("equivalent ids = %v", ids)
 	}
 }
@@ -216,7 +216,7 @@ func TestDeviceCache_MergesFlowMetadataByTailscaleAddress(t *testing.T) {
 	// flow log can only be tied to it by the shared Tailscale address.
 	cache := NewDeviceCache()
 	cache.Update([]Device{{
-		ID:        "5973675649221043",
+		ID:        "1000000000000001",
 		Name:      "laptop.example.ts.net",
 		Hostname:  "laptop",
 		User:      "alice@example.com",
@@ -235,7 +235,7 @@ func TestDeviceCache_MergesFlowMetadataByTailscaleAddress(t *testing.T) {
 	if len(cache.Devices()) != 1 {
 		t.Fatalf("address fallback should merge, got %+v", cache.Devices())
 	}
-	if got := cache.GetDevice("5973675649221043"); got == nil || got.ID != "nAliceLaptop1CNTRL" {
+	if got := cache.GetDevice("1000000000000001"); got == nil || got.ID != "nAliceLaptop1CNTRL" {
 		t.Fatalf("numeric id should alias the stable id, got %+v", got)
 	}
 	if cache.ResolveIP("fd7a:115c:a1e0::8") != "nAliceLaptop1CNTRL" {
@@ -377,7 +377,7 @@ func TestDeviceCache_KeepsFlowOnlyDevice(t *testing.T) {
 	cache := NewDeviceCache()
 	cache.UpsertFromFlowLogMetadata(map[string]any{
 		"dstNodes": []any{map[string]any{
-			"nodeId":    "5973675649221043",
+			"nodeId":    "1000000000000001",
 			"name":      "retired.example.ts.net",
 			"user":      "alice@example.com",
 			"addresses": []any{"100.64.0.9"},
@@ -387,7 +387,7 @@ func TestDeviceCache_KeepsFlowOnlyDevice(t *testing.T) {
 	if len(devices) != 1 {
 		t.Fatalf("expected the flow-only device, got %+v", devices)
 	}
-	if devices[0].ID != "5973675649221043" || devices[0].User != "alice@example.com" {
+	if devices[0].ID != "1000000000000001" || devices[0].User != "alice@example.com" {
 		t.Fatalf("flow-only device = %+v", devices[0])
 	}
 }
@@ -413,7 +413,7 @@ func TestDeviceCache_TaggedDeviceKeepsCreatorLogin(t *testing.T) {
 	cache.Update([]Device{{
 		ID:                 "nTaggedBuild1CNTRL",
 		NodeID:             "nTaggedBuild1CNTRL",
-		LegacyID:           "5973675649221043",
+		LegacyID:           "1000000000000001",
 		Name:               "build.example.ts.net",
 		Hostname:           "build",
 		User:               "",
@@ -428,7 +428,7 @@ func TestDeviceCache_TaggedDeviceKeepsCreatorLogin(t *testing.T) {
 	}})
 	cache.UpsertFromFlowLogMetadata(map[string]any{
 		"srcNode": map[string]any{
-			"nodeId":    "5973675649221043",
+			"nodeId":    "1000000000000001",
 			"name":      "build.example.ts.net",
 			"user":      "alice@example.com",
 			"tags":      []any{"tag:ci"},
@@ -451,7 +451,7 @@ func TestDeviceCache_TaggedDeviceKeepsCreatorLogin(t *testing.T) {
 		got.Created != "2026-01-02T03:04:05Z" || got.ClientVersion != "1.84.0" {
 		t.Fatalf("API detail fields were dropped: %+v", got)
 	}
-	if cache.GetDevice("5973675649221043") == nil || cache.GetDevice("5973675649221043").Owner != "alice@example.com" {
+	if cache.GetDevice("1000000000000001") == nil || cache.GetDevice("1000000000000001").Owner != "alice@example.com" {
 		t.Fatal("numeric id should resolve to the merged device and its creator login")
 	}
 }

@@ -1,6 +1,6 @@
 # Ingest benchmark
 
-`TestIngestProdScale` (in `backend/internal/database/ingest_bench_test.go`)
+`TestIngestLargeScale` (in `backend/internal/database/ingest_bench_test.go`)
 loads synthetic data at the size of a large tailnet and times each phase of
 the write path. It uses made-up node ids, ports and byte counts only. It is
 skipped unless `TSFLOW_INGEST_BENCH=1`.
@@ -11,7 +11,7 @@ does (`CommitObjectIngest`), moves the cursor every third object
 (`Cleanup`) over the whole run.
 
 ```
-TSFLOW_INGEST_BENCH=1 go test ./internal/database -run TestIngestProdScale \
+TSFLOW_INGEST_BENCH=1 go test ./internal/database -run TestIngestLargeScale \
   -count=1 -v -timeout 60m -cpuprofile cpu.out -memprofile mem.out
 go tool pprof -top -cum cpu.out
 ```
@@ -23,7 +23,7 @@ Settings (all optional): `TSFLOW_INGEST_BENCH_NODES` (5000),
 `TSFLOW_INGEST_BENCH_DIR` where the database goes (use the same kind of disk
 as production), `TSFLOW_INGEST_BENCH_OUT` a file for the JSON result.
 
-The defaults give 200,000 pair rows per object, about 1.6 million flows after
+The defaults give 200,000 pair rows per object, over a million flows after
 aggregation. A run needs about 10 GB of disk and 2 GB of memory.
 
 ## How the write path works

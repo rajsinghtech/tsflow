@@ -518,8 +518,8 @@ func TestCommitObjectIngest_Idempotent(t *testing.T) {
 		Size:         123,
 		FlowCount:    1,
 		NodeMetadata: []NodeMetadata{{
-			NodeID:   "n5ZfK4a5pz11CNTRL",
-			Name:     "garage.keiretsu.ts.net",
+			NodeID:   "nExample1CNTRL",
+			Name:     "garage.example.ts.net",
 			Hostname: "garage",
 			Owner:    "ops@example.com",
 			IPs:      []string{"100.64.1.2"},
@@ -587,7 +587,7 @@ func TestCommitObjectIngest_Idempotent(t *testing.T) {
 	if len(nodes) != 1 {
 		t.Fatalf("expected one node metadata row, got %d", len(nodes))
 	}
-	if nodes[0].NodeID != "n5ZfK4a5pz11CNTRL" || nodes[0].Hostname != "garage" {
+	if nodes[0].NodeID != "nExample1CNTRL" || nodes[0].Hostname != "garage" {
 		t.Fatalf("unexpected node metadata: %+v", nodes[0])
 	}
 	if len(nodes[0].IPs) != 1 || nodes[0].IPs[0] != "100.64.1.2" {

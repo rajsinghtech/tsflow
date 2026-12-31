@@ -31,12 +31,12 @@ import (
 //
 // Run, with CPU and heap profiles:
 //
-//	TSFLOW_INGEST_BENCH=1 go test ./internal/database -run TestIngestProdScale \
+//	TSFLOW_INGEST_BENCH=1 go test ./internal/database -run TestIngestLargeScale \
 //	  -count=1 -v -timeout 60m -cpuprofile cpu.out -memprofile mem.out
 //
-// A default run holds 200,000 pair rows per object, about the size of one
-// 1.6 million flow object after aggregation.
-func TestIngestProdScale(t *testing.T) {
+// A default run holds 200,000 pair rows per object, roughly the size of an
+// object of over a million flows after aggregation.
+func TestIngestLargeScale(t *testing.T) {
 	if os.Getenv("TSFLOW_INGEST_BENCH") != "1" {
 		t.Skip("set TSFLOW_INGEST_BENCH=1 to run the ingest scale benchmark")
 	}

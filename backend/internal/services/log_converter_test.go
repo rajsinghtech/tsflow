@@ -17,7 +17,7 @@ func TestExtractEndpointHandlesIPv4AndIPv6(t *testing.T) {
 		{name: "ipv4 with port", addr: "192.0.2.10:443", ip: "192.0.2.10", port: 443},
 		{name: "bracketed ipv6 with port", addr: "[2001:db8::10]:8443", ip: "2001:db8::10", port: 8443},
 		{name: "bare ipv6", addr: "fd7a:115c:a1e0::1", ip: "fd7a:115c:a1e0::1", port: 0},
-		{name: "opaque node id", addr: "n5ZfK4a5pz11CNTRL", ip: "n5ZfK4a5pz11CNTRL", port: 0},
+		{name: "opaque node id", addr: "nExample1CNTRL", ip: "nExample1CNTRL", port: 0},
 		{name: "hostname with port", addr: "host.example:443", ip: "host.example", port: 443},
 	}
 
