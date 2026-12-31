@@ -51,6 +51,10 @@ func New(ctx context.Context, cfg *config.Config) (*Server, error) {
 		srv.ClientID = cfg.TsnetClientID
 		srv.IDToken = idToken
 		srv.Audience = cfg.TsnetAudience
+	} else if cfg.TsnetAuthKey != "" {
+		srv.AuthKey = cfg.TsnetAuthKey
+	} else if cfg.TsnetClientSecret != "" {
+		srv.ClientSecret = cfg.TsnetClientSecret
 	} else {
 		srv.ClientSecret = cfg.TailscaleOAuthClientSecret
 	}

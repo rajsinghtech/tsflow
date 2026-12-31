@@ -108,7 +108,7 @@ func TestLoadParsesValidatedEnvironmentValues(t *testing.T) {
 	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "client-secret")
 	t.Setenv("PORT", "9090")
 	t.Setenv("TSFLOW_SERVE", "TrUe")
-	t.Setenv("TSFLOW_FUNNEL", "not-a-bool")
+	t.Setenv("TSFLOW_FUNNEL", "false")
 	t.Setenv("TSFLOW_S3_PATH_STYLE", "false")
 	t.Setenv("TSFLOW_S3_MAX_OBJECTS_PER_POLL", "42")
 	t.Setenv("TAILSCALE_OAUTH_SCOPES", " all:read, , devices:read ")

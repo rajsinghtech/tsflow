@@ -277,6 +277,9 @@ func (e tailnetFileEntry) resolve(index int, global *Config) (TailnetSpec, error
 		if err != nil || parsed.Scheme == "" || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 			return TailnetSpec{}, fmt.Errorf("%s api_url must be an absolute http or https URL", where)
 		}
+		if err := requireSecureAPIURL(where+" api_url", parsed); err != nil {
+			return TailnetSpec{}, err
+		}
 	}
 
 	if e.Auth != nil {

@@ -43,8 +43,6 @@ type Identity struct {
 	Groups []string
 	// Plane is the value of the plane header, empty on the default plane.
 	Plane string
-	// ExtendedGrants is set when TSFLOW_ACCESS_EXTENDED_GRANTS is on.
-	ExtendedGrants bool
 	// tags are the node's tags when WhoIs identified it.
 	tags        []string
 	Allow       Allow
@@ -90,7 +88,6 @@ func Resolve(r *http.Request, cfg config.Access, who WhoIsClient) (Identity, err
 		return Identity{}, err
 	}
 	ident.Autoscope = cfg.Autoscope
-	ident.ExtendedGrants = cfg.ExtGrants
 	if cfg.Autoscope == config.AccessAutoscopeUser || cfg.Autoscope == config.AccessAutoscopeGroups {
 		scopeGroups := ident.Groups
 		if cfg.ExtGrants && cfg.Grants != config.AccessGrantsIdentity {

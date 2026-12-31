@@ -537,3 +537,11 @@ func TestRouterNoStoreOnIdentityAndRange(t *testing.T) {
 		}
 	}
 }
+
+func TestRouterAuditWildcardViewer(t *testing.T) {
+	env := proxiedEnv()
+	env["TSFLOW_AUDIT_VIEWERS"] = "*"
+	r := newRouterFixture(t, env).router(t, nil)
+	wantStatus(t, r, call{path: "/api/audit/events?tailnet=alpha", user: "ada@example.com"}, http.StatusOK)
+	wantStatus(t, r, call{path: "/api/audit/events?tailnet=alpha"}, http.StatusForbidden)
+}

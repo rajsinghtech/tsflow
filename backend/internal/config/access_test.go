@@ -8,6 +8,7 @@ import (
 func accessBase() *Config {
 	cfg := validConfig()
 	cfg.TailscaleAPIKey = "key"
+	cfg.TsnetTags = []string{"tag:tsflow"}
 	return cfg
 }
 

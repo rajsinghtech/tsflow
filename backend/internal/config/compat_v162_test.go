@@ -283,7 +283,7 @@ var compatEnvKeys = []string{
 	"TSFLOW_ACCESS_USER_HEADER", "TSFLOW_ACCESS_NAME_HEADER", "TSFLOW_ACCESS_TRUSTED_PROXIES",
 	"TSFLOW_ACCESS_GROUPS_HEADER", "TSFLOW_ACCESS_GROUP_GRANTS", "TSFLOW_ACCESS_GROUP_GRANTS_FILE",
 	"TSFLOW_ACCESS_TAILSCALED_SOCKET", "TSFLOW_ACCESS_LOCAL_WHOIS", "TSFLOW_ACCESS_AUTOSCOPE",
-	"TSFLOW_ACCESS_GRANTS",
+	"TSFLOW_ACCESS_GRANTS", "TS_AUTHKEY", "TS_AUTH_KEY", "TS_CLIENT_SECRET", "TSFLOW_AUDIT_ENABLED", "TSFLOW_AUDIT_VIEWERS", "TSFLOW_ACCESS_LOG",
 }
 
 func clearCompatEnv(t *testing.T) {
@@ -422,6 +422,7 @@ var v162Shapes = []struct {
 // v180Rejected are shapes v1.6.2 accepted that v1.8.0 refuses on purpose.
 var v180Rejected = map[string]string{
 	"tsnet funnel and state dir": "TSFLOW_FUNNEL",
+	"s3 path style garbage":      "TSFLOW_S3_PATH_STYLE",
 }
 
 // v180Changes applies the defaults v1.8.0 changed on purpose to what

@@ -65,6 +65,9 @@ func (g AuditGate) Allows(restricted bool, ident access.Identity) bool {
 	if ident.Plane != "" {
 		return false
 	}
+	if _, ok := g.viewers[config.AuditViewersAll]; ok {
+		return true
+	}
 	if login := strings.ToLower(strings.TrimSpace(ident.Login)); login != "" {
 		if _, ok := g.viewers[login]; ok {
 			return true

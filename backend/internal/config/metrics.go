@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 )
 
 // MaxMetricsTopTalkers caps TSFLOW_METRICS_TOP_TALKERS. Each talker is a few
@@ -17,13 +18,18 @@ func (c *Config) MetricsEnabled() bool {
 }
 
 // MetricsListenAddr is TSFLOW_METRICS_ADDR as a listen address. A bare port
-// such as 9090 listens on every interface, the same as :9090.
+// such as 9090 listens on the same address as the main listener, and :9090
+// on every interface.
 func (c *Config) MetricsListenAddr() string {
 	if c == nil || c.MetricsAddr == "" {
 		return ""
 	}
 	if _, err := strconv.Atoi(c.MetricsAddr); err == nil {
-		return ":" + c.MetricsAddr
+		if c.TsnetServe && strings.TrimSpace(c.ListenAddr) == "" {
+			// tsnet has no plain listener to follow.
+			return ":" + c.MetricsAddr
+		}
+		return c.ListenAddress(c.MetricsAddr)
 	}
 	return c.MetricsAddr
 }
@@ -40,7 +46,7 @@ func (c *Config) MetricsSharesMainPort() bool {
 	if err != nil {
 		return false
 	}
-	return port == c.Port && (host == "" || host == "0.0.0.0")
+	return port == c.Port && (host == "" || host == "0.0.0.0" || host == c.ListenHost())
 }
 
 // MetricsTopTalkerCount is TSFLOW_METRICS_TOP_TALKERS as a number. Empty
@@ -76,6 +82,9 @@ func (c *Config) validateMetrics() error {
 	p, err := strconv.Atoi(port)
 	if err != nil || p < 1 || p > 65535 {
 		return errors.New("TSFLOW_METRICS_ADDR port must be a number between 1 and 65535")
+	}
+	if c.Access.Enabled && c.MetricsSharesMainPort() {
+		return errors.New("TSFLOW_METRICS_ADDR cannot share PORT while access control is on, because /metrics skips access checks; use another port such as :9090")
 	}
 	if c.TsnetServe && c.TsnetHealthPort == port {
 		return errors.New("TSFLOW_METRICS_ADDR and TSFLOW_HEALTH_PORT must use different ports")

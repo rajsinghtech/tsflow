@@ -124,11 +124,11 @@ func (c *Config) prepareAccess() error {
 	}
 	access.ExtGrants = extended
 
-	if !accessRequested(access) {
+	// An explicit "required" asks for access control too.
+	if !accessRequested(access) && strings.TrimSpace(c.Access.Grants) == "" {
 		c.Access = Access{
 			Autoscope:  AccessAutoscopeOff,
 			LocalWhoIs: localWhoIsAuto,
-			Grants:     AccessGrantsRequired,
 			Debug:      access.Debug,
 		}
 		return nil
@@ -172,6 +172,11 @@ func (c *Config) prepareAccess() error {
 		prefixes, err := parseTrustedPrefixes(access.TrustedProxies)
 		if err != nil {
 			return err
+		}
+		for _, p := range prefixes {
+			if p.Bits() == 0 {
+				return fmt.Errorf("TSFLOW_ACCESS_TRUSTED_PROXIES: %s trusts every address, so anyone could claim any identity; list only the proxy's addresses", p)
+			}
 		}
 		access.TrustedPrefixes = prefixes
 	}

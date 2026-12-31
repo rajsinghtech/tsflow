@@ -97,8 +97,8 @@ func TestExtendedGrantsOff(t *testing.T) {
 	if err := validate(func(*Access) {}); err != nil || buf.Len() != 0 {
 		t.Fatalf("plain map: err = %v, log = %q", err, buf.String())
 	}
-	if err := validate(func(a *Access) { a.Grants = "identity" }); err != nil || !strings.Contains(buf.String(), "ignores the tailnet limits") {
-		t.Fatalf("identity with limited map: err = %v, log = %q", err, buf.String())
+	if err := validate(func(a *Access) { a.Grants = "identity" }); err == nil || !strings.Contains(err.Error(), "would ignore the tailnet limit") {
+		t.Fatalf("identity with limited map: err = %v", err)
 	}
 	if err := validate(func(a *Access) { a.GroupGrantsRaw = `{"ada@example.com":{}}` }); err != nil || !strings.Contains(buf.String(), "TSFLOW_ACCESS_EXTENDED_GRANTS=true") {
 		t.Fatalf("login key: err = %v, log = %q", err, buf.String())

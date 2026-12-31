@@ -83,12 +83,15 @@ func TestMetricsAddr(t *testing.T) {
 		wantErr    bool
 	}{
 		{addr: ":9090", listen: ":9090"},
-		{addr: "9090", listen: ":9090"},
+		{addr: "9090", listen: "127.0.0.1:9090"},
+		{addr: "9090", serve: true, listen: ":9090"},
+		{addr: "8080", listen: "127.0.0.1:8080", shares: true},
 		{addr: "127.0.0.1:9090", listen: "127.0.0.1:9090"},
 		{addr: " :9090 ", listen: ":9090"},
 		{addr: ":8080", listen: ":8080", shares: true},
 		{addr: "0.0.0.0:8080", listen: "0.0.0.0:8080", shares: true},
-		{addr: "127.0.0.1:8080", listen: "127.0.0.1:8080"},
+		{addr: "127.0.0.1:8080", listen: "127.0.0.1:8080", shares: true},
+		{addr: "100.64.0.1:8080", listen: "100.64.0.1:8080"},
 		{addr: ":9000", port: "9000", listen: ":9000", shares: true},
 		{addr: ":9090", serve: true, listen: ":9090"},
 		{addr: ":8080", serve: true, listen: ":8080"},
@@ -108,6 +111,7 @@ func TestMetricsAddr(t *testing.T) {
 			}
 			if tc.serve {
 				t.Setenv("TSFLOW_SERVE", "true")
+				t.Setenv("TSFLOW_TAGS", "tag:tsflow")
 				t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "id")
 				t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "secret")
 			} else {
