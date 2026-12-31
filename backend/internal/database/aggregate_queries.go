@@ -838,11 +838,11 @@ func (s *SQLiteStore) queryTrafficStatsFromNodePairs(ctx context.Context, tailne
 
 	bs := resolveBucketSize(endUnix - startUnix)
 	if bs >= hourSeconds {
-		mark, err := readHourMark(ctx, tx, tailnetID)
+		mark, floor, err := readHourBounds(ctx, tx, tailnetID)
 		if err != nil {
 			return nil, err
 		}
-		plan := combineHourPlans(ranges, mark, true)
+		plan := combineHourPlans(ranges, mark, true).aboveFloor(floor)
 		if plan.useHours() {
 			plan.legacy, err = readHourLegacy(ctx, tx, tailnetID)
 			if err != nil {

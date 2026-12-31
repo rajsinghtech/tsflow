@@ -407,7 +407,8 @@ func (s *SQLiteStore) Cleanup(ctx context.Context, tailnetID string, retention t
 	if err := pruneBucketRows(ctx, tx, tailnetID, cutoff); err != nil {
 		return 0, err
 	}
-	if _, err := pruneHourRollups(ctx, tx, tailnetID, cutoff); err != nil {
+	prunedBelow, err := finishHourRollupPrune(ctx, tx, tailnetID, cutoff)
+	if err != nil {
 		return 0, err
 	}
 	if prunedRollups > 0 {
@@ -448,9 +449,9 @@ func (s *SQLiteStore) Cleanup(ctx context.Context, tailnetID string, retention t
 	if err := s.commitWrite(tx, tailnetID); err != nil {
 		return 0, fmt.Errorf("failed to commit cleanup: %w", err)
 	}
-	// pruneHourRollups deleted every hour before the cutoff's hour and
+	// finishHourRollupPrune deleted every hour before the cutoff's hour and
 	// rebuilt that hour.
-	s.hourCache.invalidateBelow(tailnetID, (cutoff/hourSeconds)*hourSeconds+hourSeconds)
+	s.hourCache.invalidateBelow(tailnetID, prunedBelow)
 	return total, nil
 }
 
@@ -495,12 +496,13 @@ func (s *SQLiteStore) cleanupSlice(ctx context.Context, tailnetID string, cutoff
 	}
 	// Keep the hourly rollups in step with the minute rows in the same
 	// commit. Graph reads take closed hours from node_pair_hours, so a slice
-	// that deleted minute rows but left their rollups would let a read see
-	// data that retention already removed.
+	// that deleted minute rows but left their rollups in use would let a
+	// read see data that retention already removed. The hour this slice
+	// splits is read from minute rows until Cleanup rebuilds it once.
 	if err := pruneBucketRows(ctx, tx, tailnetID, upTo); err != nil {
 		return 0, false, err
 	}
-	if _, err := pruneHourRollups(ctx, tx, tailnetID, upTo); err != nil {
+	if err := deferHourRollups(ctx, tx, tailnetID, upTo); err != nil {
 		return 0, false, err
 	}
 	if err := s.commitWrite(tx, tailnetID); err != nil {
