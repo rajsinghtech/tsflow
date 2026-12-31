@@ -334,13 +334,21 @@ type ReadStore interface {
 	ListDevicePeers(ctx context.Context, tailnetID string, nodeIDs []string, start, end time.Time, trafficTypes []string, limit int) ([]DevicePeer, error)
 	// FlowsBetween returns aggregated rows for stored pairs whose endpoints
 	// fall in the two id sets, in either direction. An empty trafficTypes
-	// list leaves out physical rows.
+	// list leaves out physical rows. Ports holds every merged port.
 	FlowsBetween(ctx context.Context, tailnetID string, srcIDs, dstIDs []string, start, end time.Time, trafficTypes []string) ([]NodePairAggregate, error)
 	// DistinctPairs lists the distinct stored src/dst pairs across the whole
 	// window. Complete hours come from the hourly rollup. An empty
 	// trafficTypes list leaves out physical rows. Ids are as stored, so
 	// callers resolve aliases before counting pairs.
 	DistinctPairs(ctx context.Context, tailnetID string, start, end time.Time, trafficTypes []string) ([][2]string, error)
+	// DistinctPairsTouching is DistinctPairs limited to pairs with either
+	// end in nodeIDs.
+	DistinctPairsTouching(ctx context.Context, tailnetID string, nodeIDs []string, start, end time.Time, trafficTypes []string) ([][2]string, error)
+	// HasNodeID reports whether any stored pair has nodeID as an end.
+	HasNodeID(ctx context.Context, tailnetID, nodeID string) (bool, error)
+	// GetNodeBandwidthBucketed is GetNodeBandwidthByTrafficTypes with a
+	// chosen bucket size in seconds.
+	GetNodeBandwidthBucketed(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string, bucketSeconds int64) ([]BandwidthBucket, error)
 	GetNodeMetadata(ctx context.Context, tailnetID string) ([]NodeMetadata, error)
 	GetPollState(ctx context.Context, tailnetID string) (*PollState, error)
 	GetDataRange(ctx context.Context, tailnetID string) (*DataRange, error)

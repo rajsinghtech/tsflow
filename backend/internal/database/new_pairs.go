@@ -15,6 +15,8 @@ const (
 	NewPairMinLookback = time.Hour
 	// NewPairMaxLookback bounds the rollup scan.
 	NewPairMaxLookback = 90 * 24 * time.Hour
+	// NewPairScanMaxLimit is the largest page NewPairQuery.MaxLimit allows.
+	NewPairScanMaxLimit = 100000
 )
 
 // NewPair is a directed src/dst first seen inside the selected window.
@@ -42,6 +44,12 @@ type NewPairQuery struct {
 	// ExactUser compares the full login, including a tagged device's creator.
 	User      string
 	ExactUser bool
+	// MaxLimit, when set by an internal caller (the MCP server), raises the
+	// page cap up to NewPairScanMaxLimit and allows lookbacks shorter than
+	// NewPairMinLookback. It is never set from a request parameter.
+	MaxLimit int
+	// NodeIDs, when set, keeps pairs with either end in the list.
+	NodeIDs []string
 }
 
 // ListNewPairs returns src/dst pairs that appear in [start, end) and do not
@@ -60,22 +68,27 @@ func (s *SQLiteStore) ListNewPairs(ctx context.Context, tailnetID string, start,
 	if lookback <= 0 {
 		lookback = NewPairDefaultLookback
 	}
-	if lookback < NewPairMinLookback || lookback > NewPairMaxLookback {
+	minLookback, maxLimit := NewPairMinLookback, RankMaxLimit
+	if query.MaxLimit > 0 {
+		minLookback = 1
+		maxLimit = max(RankMaxLimit, min(query.MaxLimit, NewPairScanMaxLimit))
+	}
+	if lookback < minLookback || lookback > NewPairMaxLookback {
 		return nil, false, fmt.Errorf("lookback must be between %s and %s", NewPairMinLookback, NewPairMaxLookback)
 	}
 	limit := query.Limit
 	if limit <= 0 {
 		limit = RankDefaultLimit
 	}
-	if limit > RankMaxLimit {
-		limit = RankMaxLimit
+	if limit > maxLimit {
+		limit = maxLimit
 	}
 	if query.Offset < 0 || query.Offset > RankMaxOffset {
 		return nil, false, fmt.Errorf("offset must be a non-negative integer no larger than %d", RankMaxOffset)
 	}
 	priorStart := start.Add(-lookback)
 	priorUnix := priorStart.UTC().Unix()
-	if priorUnix >= startUnix {
+	if priorUnix >= startUnix && query.MaxLimit <= 0 {
 		return nil, false, fmt.Errorf("lookback must end before the selected window")
 	}
 
@@ -100,6 +113,11 @@ func (s *SQLiteStore) ListNewPairs(ctx context.Context, tailnetID string, start,
 	}
 	if idClause == viewerNoneSQL {
 		return nil, false, nil
+	}
+	if len(query.NodeIDs) > 0 {
+		touch, touchArgs := touchingClause(query.NodeIDs)
+		idClause += touch
+		idArgs = append(idArgs, touchArgs...)
 	}
 	windowSource, windowArgs := windowPlan.unionPairRows(tailnetID,
 		"src_node_id, dst_node_id, tx_bytes, rx_bytes, flow_count, bucket AS seen",

@@ -20,7 +20,7 @@ const (
 	maxLookback        = 7 * 24 * time.Hour
 	maxScanRows        = 5000
 	maxNewPairs        = 100000
-	maxEndpointIDs     = 64
+	maxEndpoints       = 64
 	maxTimelineBuckets = 500
 	maxPorts           = 20
 )
