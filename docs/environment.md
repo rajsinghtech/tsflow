@@ -126,7 +126,7 @@ Off unless `TSFLOW_AUDIT_ENABLED` is true. See [audit-logs.md](audit-logs.md).
 | `TSFLOW_S3_SECRET_ACCESS_KEY` | - | |
 | `TSFLOW_S3_PATH_STYLE` | `true`, `false` with `aws_default` | Path-style bucket addressing. |
 | `TSFLOW_S3_LOOKBACK` | `15m` | Listing overlap for late objects. |
-| `TSFLOW_S3_MAX_OBJECTS_PER_POLL` | `500` | |
+| `TSFLOW_S3_MAX_OBJECTS_PER_POLL` | `500` | With a larger backlog, half goes to the newest objects and half to the oldest. |
 | `TSFLOW_S3_ROLE_ARN` | - | Role to assume. Needs `TSFLOW_S3_AUTH=aws_default`. |
 | `TSFLOW_S3_WEB_IDENTITY_TOKEN_FILE` | - | OIDC token file used to assume that role. |
 
