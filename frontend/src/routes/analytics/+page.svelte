@@ -7,6 +7,8 @@
 	import BarChart from '#lib/components/charts/BarChart.svelte';
 	import StatCard from '#lib/components/charts/StatCard.svelte';
 	import EmptyRange from '#lib/components/timeline/EmptyRange.svelte';
+	import FlowsOff from '#lib/components/timeline/FlowsOff.svelte';
+	import { flowsDisabled } from '#lib/stores/flows-off';
 	import { windowCoverage } from '#lib/stores/traffic-shape';
 	import {
 		startStatsRefresh,
@@ -161,7 +163,9 @@
 	<Header />
 
 	<main class="flex-1 overflow-y-auto p-3 sm:p-6">
-		{#if $statsLoading && !$statsSummary}
+		{#if $flowsDisabled}
+			<div class="flex h-full"><FlowsOff /></div>
+		{:else if $statsLoading && !$statsSummary}
 			<div class="flex h-full items-center justify-center">
 				<Loader2 class="h-8 w-8 animate-spin text-primary" />
 			</div>

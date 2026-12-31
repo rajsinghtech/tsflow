@@ -4,7 +4,8 @@
 	import { replaceState } from '$app/navigation';
 	import { get } from 'svelte/store';
 	import { refreshTailnetStatus, selectTailnet, selectedTailnetId, tailnets } from '#lib/stores/tailnet-store';
-	import { tailnetSubtitle } from '#lib/services/tailnet-query';
+	import { flowsOff, tailnetSubtitle } from '#lib/services/tailnet-query';
+	import { auditAllowed } from '#lib/stores/viewer-store';
 
 	let open = $state(false);
 	// Last id written to the address bar. Stops the URL sync from running again
@@ -12,9 +13,12 @@
 	let urlTailnet = $state<string | null>(null);
 
 	const selected = $derived($tailnets.find((tailnet) => tailnet.id === $selectedTailnetId) ?? null);
+	const offLabel = $derived($auditAllowed ? 'Audit only' : 'No flow logs');
 	const statusLabel = $derived.by(() => {
 		if (!selected) return '';
-		const status = selected.poller.lastError || (selected.poller.running ? 'Poller running' : 'Poller stopped');
+		const status =
+			selected.poller.lastError ||
+			(flowsOff(selected) ? offLabel : selected.poller.running ? 'Poller running' : 'Poller stopped');
 		return selected.tailnet ? `${selected.tailnet}: ${status}` : status;
 	});
 
@@ -74,6 +78,8 @@
 			<span
 				class="h-1.5 w-1.5 shrink-0 rounded-full {selected.poller.lastError
 					? 'bg-destructive'
+					: flowsOff(selected)
+					? 'bg-muted-foreground'
 					: selected.poller.running
 						? 'bg-node-private'
 						: 'bg-muted-foreground'}"
@@ -104,6 +110,8 @@
 						{/if}
 						{#if tailnet.poller.lastError}
 							<span class="text-[11px] text-destructive">{tailnet.poller.lastError}</span>
+						{:else if flowsOff(tailnet)}
+							<span class="rounded bg-secondary px-1.5 text-[11px] font-medium text-muted-foreground">{offLabel}</span>
 						{:else if tailnet.id === selected.id}
 							<span class="text-[11px] text-muted-foreground">
 								{tailnet.poller.running ? 'Poller running' : 'Poller stopped'}
@@ -114,4 +122,11 @@
 			</div>
 		{/if}
 	</div>
+{:else if $tailnets.length === 1 && $tailnets[0].tailnet}
+	<!-- One tailnet with a display name: nothing to switch, but say which it is. -->
+	<span
+		class="max-w-36 truncate px-1 text-sm text-muted-foreground sm:max-w-52"
+		title={tailnetSubtitle($tailnets[0])}
+		data-testid="single-tailnet"
+	>{$tailnets[0].displayName}</span>
 {/if}

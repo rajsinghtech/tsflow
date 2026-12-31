@@ -2,6 +2,9 @@
 	import { ListFilter, Logs, Sun, Moon, Monitor, Network, Link, Activity, BarChart3, Shield, ExternalLink, User, MoreHorizontal, ScrollText } from 'lucide-svelte';
 	import { rememberTab, showMeTab } from '#lib/analytics/landing';
 	import TailnetSwitcher from './TailnetSwitcher.svelte';
+	import UnknownTailnetWarning from './UnknownTailnetWarning.svelte';
+	import { flowsDisabled } from '#lib/stores/flows-off';
+	import { bootstrapRangeFromLocation } from '#lib/stores/time-range-history';
 	import TimeControls from '#lib/components/timeline/TimeControls.svelte';
 	import { ensureTailnetQuery, hrefWithTailnet } from '#lib/services/tailnet-query';
 	import { selectedTailnetId } from '#lib/stores/tailnet-store';
@@ -142,6 +145,12 @@
 
 	$effect(() => {
 		void ensureTailnetQuery();
+	});
+
+	// A tailnet without flows hides the time controls. Read the link's range
+	// now so it is in place before a switch to another tailnet loads data.
+	$effect(() => {
+		if ($flowsDisabled && currentPath !== '/policy' && !isAuditPage) bootstrapRangeFromLocation();
 	});
 </script>
 
@@ -416,7 +425,8 @@
 		</a>
 	{/each}
 </nav>
-{#if currentPath !== '/policy' && !isAuditPage}
+<UnknownTailnetWarning />
+{#if currentPath !== '/policy' && !isAuditPage && !$flowsDisabled}
 	<TimeControls />
 {/if}
 </div>

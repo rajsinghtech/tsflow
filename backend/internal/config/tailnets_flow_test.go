@@ -165,7 +165,7 @@ func TestTailnetFlowRejectsCombinations(t *testing.T) {
 		{
 			name: "bad backend",
 			body: "tailnets:\n- {id: a, tailnet: a.example.com, api_key_env: FLOW_TAILSCALE_API_KEY, flow_backend: minio}\n",
-			want: "flow_backend must be api, s3, or gcs",
+			want: "flow_backend must be api, s3, gcs, or off",
 		},
 		{
 			name: "bad auth",

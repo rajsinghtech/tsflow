@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { KNOWN_TABS, landingTarget, meAccess, showMeTab } from './landing';
+import { KNOWN_TABS, landingTarget, meAccess, resolveLanding, showMeTab } from './landing';
 
 describe('Me tab landing', () => {
 	it('hides Me and stays on Traffic when identity is unknown', () => {
@@ -70,5 +70,29 @@ describe('old New tab links', () => {
 			location: '/analytics?tailnet=lab&start=1&end=2'
 		});
 		expect(await target('http://tsflow.test/new')).toMatchObject({ location: '/analytics' });
+	});
+});
+
+describe('first visit landing', () => {
+	const first = { login: 'ada@example.com', pathname: '/', search: '', stored: null };
+
+	it('stays on Traffic when the viewer owns no devices', async () => {
+		expect(await resolveLanding(first, async () => false)).toBeNull();
+		expect(await resolveLanding({ ...first, stored: '/new' }, async () => false)).toBeNull();
+	});
+
+	it('opens Me when the viewer owns devices or the lookup failed', async () => {
+		expect(await resolveLanding(first, async () => true)).toBe('/me');
+		expect(await resolveLanding(first, async () => null)).toBe('/me');
+	});
+
+	it('skips the lookup for a remembered tab, a deep link, or no login', async () => {
+		const never = async () => {
+			throw new Error('unexpected lookup');
+		};
+		expect(await resolveLanding({ ...first, stored: '/me' }, never)).toBe('/me');
+		expect(await resolveLanding({ ...first, stored: '/analytics' }, never)).toBe('/analytics');
+		expect(await resolveLanding({ ...first, search: '?tailnet=lab' }, never)).toBeNull();
+		expect(await resolveLanding({ ...first, login: null }, never)).toBeNull();
 	});
 });

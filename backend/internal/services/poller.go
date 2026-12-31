@@ -32,7 +32,9 @@ type PollerConfig struct {
 	CleanupInterval time.Duration
 	// DeviceCacheRefresh is how often to refresh device cache
 	DeviceCacheRefresh time.Duration
-	// FlowBackend identifies where flow logs come from: "api", "s3", or "gcs".
+	// FlowBackend identifies where flow logs come from: "api", "s3", "gcs",
+	// or "off". With "off" the loop keeps the device cache fresh and collects
+	// no flow logs.
 	FlowBackend string
 	// ObjectStore is used when FlowBackend is "s3" or "gcs".
 	ObjectStore ObjectStoreConfig
@@ -116,6 +118,9 @@ func NewPoller(tsService *TailscaleService, store database.Store, config PollerC
 	if tailnetID == "" {
 		tailnetID = database.DefaultTailnetID
 	}
+	if store != nil && config.FlowBackend == flowBackendOff {
+		store = flowsOffStore{store}
+	}
 	return &Poller{
 		tsService:    tsService,
 		store:        store,
@@ -173,6 +178,11 @@ func (p *Poller) Start(ctx context.Context) error {
 		return nil
 	}
 	p.running = true
+	if p.FlowsOff() {
+		// No poll will succeed to clear an error recorded before start.
+		p.lastPollError = ""
+		p.lastPollErrorTime = time.Time{}
+	}
 	// Re-initialize channels for restart support (they're nil after Stop())
 	p.stopChan = make(chan struct{})
 	p.doneChan = make(chan struct{})
@@ -368,6 +378,9 @@ func (p *Poller) run(ctx context.Context, stopChan <-chan struct{}, doneChan cha
 // successful poll clears lastError, so a status that once failed does not
 // stay red after the source recovers. pollErrors keeps the history.
 func (p *Poller) pollAndRecord(ctx context.Context, label string) {
+	if p.FlowsOff() {
+		return
+	}
 	started := time.Now()
 	err := p.poll(ctx)
 	if ctx.Err() != nil {
