@@ -28,7 +28,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: tsflow
-          image: ghcr.io/rajsinghtech/tsflow:v1.7.1
+          image: ghcr.io/rajsinghtech/tsflow:v1.8.0
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
