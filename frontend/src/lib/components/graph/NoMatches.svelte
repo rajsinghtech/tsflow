@@ -4,13 +4,23 @@
 	import { SearchX } from 'lucide-svelte';
 	import { debouncedFilterStore, filterStore } from '#lib/stores/filter-store';
 	import { processedNetwork } from '#lib/stores/network-store';
+	import { findHiddenTraffic, hiddenTraffic } from '#lib/stores/hidden-traffic';
 	import { hasDeviceScope } from '#lib/utils/device-scope';
 	import { hiddenMatchTypes, trafficTypeList } from '#lib/utils/hidden-matches';
 
 	const search = $derived($debouncedFilterStore.search.trim());
 	const scoped = $derived(hasDeviceScope($debouncedFilterStore.deviceScope));
 	const noTypes = $derived($debouncedFilterStore.trafficTypes.length === 0);
-	const hidden = $derived(hiddenMatchTypes($processedNetwork, $debouncedFilterStore));
+	$effect(() => {
+		// Rerun when the window's data changes.
+		void $processedNetwork;
+		return findHiddenTraffic($debouncedFilterStore);
+	});
+	const hidden = $derived.by(() => {
+		const found = $hiddenTraffic;
+		if (found.state === 'found') return found.types;
+		return found.state === 'local' ? hiddenMatchTypes($processedNetwork, $debouncedFilterStore) : [];
+	});
 	const hiddenLabel = $derived(trafficTypeList(hidden));
 
 	const button = 'rounded-md border border-border px-3 py-1.5 text-sm hover:bg-secondary pointer-coarse:min-h-11';
@@ -30,7 +40,11 @@
 		{/if}
 	</p>
 	<p class="max-w-md text-sm text-muted-foreground">
-		{#if hidden.length > 0}
+		{#if $hiddenTraffic.state === 'loading'}
+			Checking switched-off traffic types...
+		{:else if $hiddenTraffic.state === 'error'}
+			Couldn't check switched-off traffic types for matches.
+		{:else if hidden.length > 0}
 			{search ? 'There are matches' : 'There is traffic'} in {hiddenLabel}, which {hidden.length === 1 ? 'is' : 'are'} switched off.
 		{:else if search}
 			No device or connection in this time range matches. Try a shorter search or a wider range.

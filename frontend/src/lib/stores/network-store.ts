@@ -1,5 +1,5 @@
 import { writable, derived, get } from 'svelte/store';
-import type { Device, DeviceScope, NetworkLog, NetworkNode, NetworkLink } from '#lib/types';
+import type { Device, DeviceScope, NetworkLog, NetworkNode, NetworkLink, TrafficType } from '#lib/types';
 import { tailscaleService, type AggregatedFlow } from '#lib/services';
 import { convertAggregatedFlowsToNetworkLogs } from '#lib/utils/aggregate-logs';
 import { servedWindow } from '#lib/utils/hourly-only';
@@ -13,6 +13,9 @@ import { filterStore, debouncedFilterStore } from './filter-store';
 import { uiStore } from './ui-store';
 import { dataSourceStore, queryTimeWindow } from './data-source-store';
 import { createLiveRefresh } from './live-refresh';
+import { missingTypes, scopeCovers, trafficTypeScope, type TrafficTypeScope } from './traffic-type-scope';
+import { setHiddenTrafficFinder } from './hidden-traffic';
+import { hiddenMatchTypes } from '#lib/utils/hidden-matches';
 
 // Last updated timestamp
 export const lastUpdated = writable<Date | null>(null);
@@ -246,8 +249,47 @@ function scheduleRetry(attempt: number) {
 
 // AbortController for in-flight requests
 let activeController: AbortController | null = null;
+// Traffic types the latest load asked for; undefined before any load.
+let requestedScope: TrafficTypeScope | undefined;
+// The flows of the last finished load, so turning a type off can drop them.
+interface LoadedFlows {
+	flows: AggregatedFlow[];
+	start: Date;
+	end: Date;
+	// The window the flows cover, wider than requested over hourly-only data.
+	served: { start: Date; end: Date };
+	shown: string;
+	scope: TrafficTypeScope;
+	// False once a newer load has started.
+	settled: boolean;
+	// Every type in the window, fetched when a search comes up empty.
+	complete?: Promise<{ nodes: NetworkNode[]; links: NetworkLink[] }>;
+}
+let loadedFlows: LoadedFlows | null = null;
+
+function scopeKey(scope: TrafficTypeScope): string {
+	return scope ? scope.join(',') : '';
+}
+
+function publishFlows() {
+	if (!loadedFlows) return;
+	const scope = trafficTypeScope(get(filterStore).trafficTypes);
+	loadedFlows.shown = scopeKey(scope);
+	let flows = loadedFlows.flows;
+	if (scope) {
+		const active = flows.filter((flow) => scope.includes(flow.trafficType as TrafficType));
+		// Keep hidden flows when nothing else is left: empty stores read as
+		// a window with no data at all. The views filter them out.
+		if (active.length > 0) flows = active;
+	}
+	const logs = convertAggregatedFlowsToNetworkLogs(flows, loadedFlows.served.start, loadedFlows.served.end);
+	networkLogs.set(logs); // For graph visualization
+	rawLogs.set(logs); // For LogViewer with full detail
+}
 
 export function clearNetworkData() {
+	requestedScope = undefined;
+	loadedFlows = null;
 	if (activeController) {
 		activeController.abort();
 		activeController = null;
@@ -271,6 +313,9 @@ export async function loadNetworkData(currentAttempt = 0) {
 	}
 	activeController = new AbortController();
 	const signal = activeController.signal;
+	const scope = trafficTypeScope(get(filterStore).trafficTypes);
+	requestedScope = scope;
+	if (loadedFlows) loadedFlows.settled = false;
 
 	uiStore.setLoading(true);
 	uiStore.setError(null);
@@ -296,17 +341,21 @@ export async function loadNetworkData(currentAttempt = 0) {
 		// Fetch flow data from the backend aggregate store for the selected window.
 		// This avoids browser-scale raw log payloads and avoids direct Tailscale API polling
 		// on every refresh once the backend poller/importer is running.
-		const aggregatedData = await tailscaleService.getAggregatedFlows(start, end, undefined, signal);
+		let aggregatedData = await tailscaleService.getAggregatedFlows(start, end, scope ?? undefined, signal);
+		if (scope && !aggregatedData.flows?.length && !signal.aborted) {
+			// No traffic of the active types. Load the rest so a window that
+			// holds only hidden types is not reported as having no data.
+			aggregatedData = await tailscaleService.getAggregatedFlows(start, end, undefined, signal);
+			if (!signal.aborted) requestedScope = null;
+		}
 		devicesData = mergeSyntheticDevices(devicesData, aggregatedData.flows || []);
-		const served = servedWindow(start, end, aggregatedData.metadata?.hourlyOnly);
-		const graphLogs = convertAggregatedFlowsToNetworkLogs(aggregatedData.flows || [], served.start, served.end);
-		const viewerLogs = graphLogs;
 
 		if (signal.aborted) return;
 
 		devices.set(devicesData);
-		networkLogs.set(graphLogs); // For graph visualization
-		rawLogs.set(viewerLogs); // For LogViewer with full detail
+		const served = servedWindow(start, end, aggregatedData.metadata?.hourlyOnly);
+		loadedFlows = { flows: aggregatedData.flows || [], start, end, served, shown: '', scope: requestedScope ?? null, settled: true };
+		publishFlows();
 		services.set(servicesData.services || {});
 		records.set(servicesData.records || {});
 		lastUpdated.set(new Date());
@@ -339,6 +388,33 @@ function mergeSyntheticDevices(existing: Device[], flows: AggregatedFlow[]): Dev
 
 	return Array.from(byID.values());
 }
+
+async function completeNetwork(loaded: LoadedFlows) {
+	const missing = missingTypes(loaded.scope);
+	const response = await tailscaleService.getAggregatedFlows(loaded.start, loaded.end, missing);
+	loaded.flows = [...loaded.flows, ...(response.flows || [])];
+	loaded.scope = null;
+	const list = mergeSyntheticDevices(get(devices), loaded.flows);
+	if (loadedFlows === loaded) {
+		devices.set(list);
+		if (loaded.shown !== scopeKey(trafficTypeScope(get(filterStore).trafficTypes))) publishFlows();
+	}
+	const logs = convertAggregatedFlowsToNetworkLogs(loaded.flows, loaded.served.start, loaded.served.end);
+	return processNetworkLogs(logs, list, get(services), get(records));
+}
+
+// The empty graph offers switched-off types that hold a match. Those types
+// were not loaded, so fetch them the first time that question comes up.
+setHiddenTrafficFinder((filters) => {
+	const loaded = loadedFlows;
+	if (!loaded || (!loaded.scope && !loaded.complete)) return null;
+	if (missingTypes(trafficTypeScope(filters.trafficTypes)).length === 0) return null;
+	loaded.complete ??= completeNetwork(loaded).catch((err) => {
+		loaded.complete = undefined;
+		throw err;
+	});
+	return loaded.complete.then((network) => hiddenMatchTypes(network, filters));
+});
 
 function addSyntheticDevice(byID: Map<string, Device>, id: string, displayName?: string) {
 	if (!id || byID.has(id)) return;
@@ -382,6 +458,28 @@ export const isAutoRefreshing = writable(false);
 const networkLive = createLiveRefresh(() => {
 	void loadNetworkData(0);
 }, (running) => isAutoRefreshing.set(running));
+
+// Turning a type off drops it from what is loaded, so views that read the
+// stores directly see the same traffic as the graph. Turning on a type that
+// was not loaded fetches again. Other pages change the same filter, and the
+// Traffic page loads on mount, so only a mounted Traffic page reloads here.
+function scopeSatisfied(wanted: TrafficTypeScope): boolean {
+	if (requestedScope === undefined || scopeCovers(requestedScope, wanted)) return true;
+	return !!loadedFlows && loadedFlows.settled && scopeCovers(loadedFlows.scope, wanted);
+}
+
+filterStore.subscribe(($filters) => {
+	if (requestedScope === undefined) return;
+	const wanted = trafficTypeScope($filters.trafficTypes);
+	if (loadedFlows && loadedFlows.shown !== scopeKey(wanted)) publishFlows();
+	if (scopeSatisfied(wanted)) return;
+	queueMicrotask(() => {
+		if (requestedScope === undefined || !networkLive.isArmed()) return;
+		if (scopeSatisfied(trafficTypeScope(get(filterStore).trafficTypes))) return;
+		clearRetryState();
+		void loadNetworkData(0);
+	});
+});
 
 // Clean up on page unload to prevent memory leaks
 if (typeof window !== 'undefined') {
