@@ -39,7 +39,8 @@ type Registry struct {
 }
 
 // PollerConfigFrom builds the process-wide poller settings from config.
-// Per-tailnet id and flow source overrides are applied later by NewRegistry.
+// Per-tailnet id, flow source, retention and backfill overrides are applied
+// later by NewRegistry.
 func PollerConfigFrom(cfg *config.Config) (PollerConfig, error) {
 	if cfg == nil {
 		return PollerConfig{}, fmt.Errorf("config is nil")
@@ -138,6 +139,12 @@ func newRegistry(ctx context.Context, specs []config.TailnetSpec, store database
 		}
 		pollerCfg := base
 		pollerCfg.TailnetID = spec.ID
+		if spec.Retention != nil {
+			pollerCfg.Retention = *spec.Retention
+		}
+		if spec.InitialBackfill != nil {
+			pollerCfg.InitialBackfill = *spec.InitialBackfill
+		}
 		resolved := spec.ResolveFlow(flowSourceFromPoller(base))
 		pollerCfg.FlowBackend = resolved.Backend
 		pollerCfg.ObjectStore.Bucket = resolved.Bucket
