@@ -131,7 +131,7 @@ tailnets:
 	if prod.Poller.objectStore.cfg.Bucket != "example-prod-flow-logs" || prod.Poller.objectStore.cfg.AuthMode != config.ObjectStoreAuthGCSADC || prod.Poller.objectStore.cfg.Prefix != "network/" {
 		t.Fatalf("prod source = %+v", prod.Poller.objectStore.cfg)
 	}
-	if _, ok := prod.Poller.objectStore.blobs.(*gcsBlobClient); !ok {
+	if _, ok := prod.Poller.objectStore.blobs.(timedBlobs).inner.(*gcsBlobClient); !ok {
 		t.Fatalf("prod client = %T", prod.Poller.objectStore.blobs)
 	}
 
@@ -146,7 +146,7 @@ tailnets:
 	if got.RoleARN == os.Getenv("AWS_ROLE_ARN") || got.WebIdentityTokenFile == envToken {
 		t.Fatalf("staging source used process AWS env: %+v", got)
 	}
-	if _, ok := staging.Poller.objectStore.blobs.(*s3BlobClient); !ok {
+	if _, ok := staging.Poller.objectStore.blobs.(timedBlobs).inner.(*s3BlobClient); !ok {
 		t.Fatalf("staging client = %T", staging.Poller.objectStore.blobs)
 	}
 	if staging.Poller.objectStore == prod.Poller.objectStore {

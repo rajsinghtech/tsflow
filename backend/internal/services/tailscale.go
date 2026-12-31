@@ -27,6 +27,7 @@ type TailscaleService struct {
 	client   *http.Client
 	useOAuth bool
 	tsClient *tailscale.Client
+	names    namesCache
 }
 
 // HasCredentials reports whether this service can make authenticated
@@ -84,36 +85,25 @@ func NewTailscaleService(cfg *config.Config) *TailscaleService {
 	}
 
 	if cfg.TailscaleOAuthClientID != "" && cfg.TailscaleOAuthClientSecret != "" {
-		// Use the Tailscale client's built-in OAuth support
-		oauthConfig := tailscale.OAuthConfig{
-			ClientID:     cfg.TailscaleOAuthClientID,
-			ClientSecret: cfg.TailscaleOAuthClientSecret,
-			Scopes:       cfg.TailscaleOAuthScopes,
-			BaseURL:      baseURL,
-		}
-
+		ts.client = newAPIClient(oauthTokenSource(baseURL, cfg.TailscaleOAuthClientID, cfg.TailscaleOAuthClientSecret, cfg.TailscaleOAuthScopes))
 		ts.tsClient = &tailscale.Client{
 			BaseURL: parsedBaseURL,
-			HTTP:    oauthConfig.HTTPClient(),
+			HTTP:    ts.client,
 			Tailnet: cfg.TailscaleTailnet,
 		}
-		ts.client = oauthConfig.HTTPClient()
 		ts.useOAuth = true
 	} else if cfg.TailscaleAPIKey != "" {
 		ts.apiKey = cfg.TailscaleAPIKey
-		ts.client = &http.Client{
-			Timeout: 30 * time.Minute, // Much longer timeout for large requests
-		}
+		ts.client = newAPIClient(nil)
 		ts.tsClient = &tailscale.Client{
 			BaseURL: parsedBaseURL,
 			APIKey:  cfg.TailscaleAPIKey,
+			HTTP:    ts.client,
 			Tailnet: cfg.TailscaleTailnet,
 		}
 		ts.useOAuth = false
 	} else {
-		ts.client = &http.Client{
-			Timeout: 30 * time.Minute, // Much longer timeout for large requests
-		}
+		ts.client = newAPIClient(nil)
 	}
 
 	return ts
@@ -156,7 +146,9 @@ func tailscaleIDTokenFunc(cfg *config.Config) func() (string, error) {
 		case token != "":
 			return token, nil
 		case audience != "":
-			idToken, err := wif.ObtainProviderToken(context.Background(), audience)
+			ctx, cancel := context.WithTimeout(context.Background(), tokenTimeout)
+			defer cancel()
+			idToken, err := wif.ObtainProviderToken(ctx, audience)
 			if err != nil {
 				return "", fmt.Errorf("tailscale workload identity audience: %w", err)
 			}
@@ -236,7 +228,7 @@ func (ts *TailscaleService) doRequest(ctx context.Context, endpoint string) ([]b
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 		return nil, utils.HTTPError(resp.StatusCode, string(body))
 	}
 
@@ -448,11 +440,7 @@ func (ts *TailscaleService) getNetworkLogsWithContext(parent context.Context, st
 		return nil, fmt.Errorf("end time must be after start time")
 	}
 
-	timeoutDuration := 10 * time.Minute
-	if endTime.Sub(startTime) > 7*24*time.Hour {
-		timeoutDuration = 30 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(parent, timeoutDuration)
+	ctx, cancel := context.WithTimeout(parent, flowLogTimeout)
 	defer cancel()
 
 	if ts.tsClient != nil {
@@ -845,15 +833,12 @@ type StaticRecordInfo struct {
 // GetVIPServices fetches all VIP services (virtual IP services) for the tailnet
 func (ts *TailscaleService) GetVIPServices(ctx context.Context) (map[string]VIPServiceInfo, error) {
 	endpoint := fmt.Sprintf("/tailnet/%s/services", url.PathEscape(ts.tailnet))
+	ctx, cancel := context.WithTimeout(ctx, lookupAPITimeout)
+	defer cancel()
 
 	body, err := ts.makeRequest(ctx, endpoint)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return nil, err
-		}
-		// VIP services might not be available for all tailnets
-		// Return empty map instead of error for graceful degradation
-		return make(map[string]VIPServiceInfo), nil
+		return nil, err
 	}
 
 	var response struct {
@@ -876,15 +861,12 @@ func (ts *TailscaleService) GetVIPServices(ctx context.Context) (map[string]VIPS
 // GetStaticRecords fetches all static DNS records for the tailnet
 func (ts *TailscaleService) GetStaticRecords(ctx context.Context) (map[string]StaticRecordInfo, error) {
 	endpoint := fmt.Sprintf("/tailnet/%s/static-records", url.PathEscape(ts.tailnet))
+	ctx, cancel := context.WithTimeout(ctx, lookupAPITimeout)
+	defer cancel()
 
 	body, err := ts.makeRequest(ctx, endpoint)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return nil, err
-		}
-		// Static records might not be available for all tailnets
-		// Return empty map instead of error for graceful degradation
-		return make(map[string]StaticRecordInfo), nil
+		return nil, err
 	}
 
 	var response struct {
@@ -905,6 +887,8 @@ func (ts *TailscaleService) GetConfigurationAuditLogs(ctx context.Context, start
 	if ts == nil {
 		return nil, fmt.Errorf("tailscale service is not configured")
 	}
+	ctx, cancel := context.WithTimeout(ctx, auditAPITimeout)
+	defer cancel()
 	endpoint := fmt.Sprintf("/tailnet/%s/logging/configuration?start=%s&end=%s",
 		url.PathEscape(ts.tailnet),
 		url.QueryEscape(start.UTC().Format(time.RFC3339Nano)),

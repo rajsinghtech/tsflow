@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"sort"
 	"strings"
@@ -324,6 +325,14 @@ func (p *AuditPoller) readObject(ctx context.Context, key string) ([]audit.Event
 		return nil, 0, err
 	}
 	defer body.Close()
+	events, bad, err := decodeAuditObject(ctx, key, body)
+	if err != nil {
+		return nil, 0, transferFailure(ctx, body, err)
+	}
+	return events, bad, nil
+}
+
+func decodeAuditObject(ctx context.Context, key string, body io.Reader) ([]audit.Event, int, error) {
 	reader, closeReader, err := decodeObjectBody(ctx, key, body)
 	if err != nil {
 		return nil, 0, err
@@ -342,10 +351,7 @@ func (p *AuditPoller) readObject(ctx context.Context, key string) ([]audit.Event
 		out = append(out, events...)
 	}
 	if err := scanner.Err(); err != nil {
-		if ctx.Err() != nil {
-			return nil, 0, ctx.Err()
-		}
-		return nil, 0, objectContentError{err}
+		return nil, 0, readFailure(ctx, err)
 	}
 	return out, bad, nil
 }

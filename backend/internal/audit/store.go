@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +30,13 @@ var ErrNotFound = errors.New("audit event not found")
 
 // Open opens (and creates) the audit database at path.
 func Open(path string) (*Store, error) {
+	// SQLite would create the file readable by everyone. Its -wal and -shm
+	// files take the same mode.
+	if path != "" && path != ":memory:" && !strings.HasPrefix(path, "file:") {
+		if f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
+			f.Close()
+		}
+	}
 	reader, err := openDB(path, 4)
 	if err != nil {
 		return nil, err

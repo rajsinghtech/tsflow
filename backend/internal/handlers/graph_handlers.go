@@ -41,6 +41,9 @@ const (
 	graphCacheFlows  = 500_000
 	graphCacheTTL    = 5 * time.Minute
 	graphLookupLimit = 10 * time.Second
+	// maxGraphPortRanges bounds the ports filter, which is scanned for
+	// every connection.
+	maxGraphPortRanges = 64
 )
 
 type graphRequest struct {
@@ -122,6 +125,9 @@ func parseGraphPorts(raw string) ([][2]int, error) {
 		to, err2 := strconv.Atoi(high)
 		if err1 != nil || err2 != nil || from < 1 || to > 65535 || from > to {
 			return nil, fmt.Errorf("ports contains invalid value %q", part)
+		}
+		if len(out) == maxGraphPortRanges {
+			return nil, fmt.Errorf("ports lists more than %d ports or ranges", maxGraphPortRanges)
 		}
 		out = append(out, [2]int{from, to})
 	}
@@ -268,11 +274,8 @@ func buildGraphFor(ctx context.Context, tn tailnetScope, flows []mergedFlow, nee
 		}
 		if needNames {
 			var err error
-			if vips, err = tn.service.GetVIPServices(lookup); err != nil {
-				log.Printf("WARNING graph services: %v", err)
-			}
-			if records, err = tn.service.GetStaticRecords(lookup); err != nil {
-				log.Printf("WARNING graph records: %v", err)
+			if vips, records, err = tn.service.ServicesAndRecords(lookup); err != nil {
+				log.Printf("WARNING graph services and records: %v", err)
 			}
 		}
 	}

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -110,6 +111,11 @@ type Poller struct {
 	// metadataChecked is set once this poller has found no historical node
 	// metadata left to repair. Only the poll goroutine touches it.
 	metadataChecked bool
+
+	// pollChunk is a smaller API chunk size adopted after a fetch timed
+	// out. Only the poll goroutine touches it.
+	pollChunk    time.Duration
+	pollChunkSet time.Time
 }
 
 // NewPoller creates a new background poller
@@ -606,14 +612,88 @@ func (p *Poller) poll(ctx context.Context) error {
 		return nil
 	}
 
+	if p.pollChunk > 0 && end.Sub(start) > p.pollChunk {
+		return p.pollChunked(ctx, start, end)
+	}
 	// If the time range is larger than maxPollChunk, split into chunks
 	// to avoid HTTP timeouts on large API responses.
 	if end.Sub(start) > maxPollChunk {
 		return p.pollChunked(ctx, start, end)
 	}
 
-	return p.pollRange(ctx, start, end)
+	return p.pollAdaptive(ctx, start, end)
 }
+
+// minPollChunk is the smallest range a timed-out fetch is split into.
+const minPollChunk = time.Minute
+
+var (
+	// splitTimeout is how long a fetch that could still be split may take.
+	splitTimeout = 90 * time.Second
+	// maxSplitsPerPoll bounds consecutive timeouts before a poll gives up.
+	// The next poll resumes at the smaller size.
+	maxSplitsPerPoll = 2
+	// chunkCooldown is how long a reduced chunk size holds before growing.
+	chunkCooldown = time.Hour
+)
+
+func (p *Poller) chunkSize() time.Duration {
+	if p.pollChunk > 0 {
+		return p.pollChunk
+	}
+	return maxPollChunk
+}
+
+func canSplit(span time.Duration) bool { return span >= 2*minPollChunk }
+
+// pollAdaptive fetches one range. When the fetch times out it halves the
+// range and keeps that size for later polls. A failed fetch commits
+// nothing, so splitting cannot count flows twice.
+func (p *Poller) pollAdaptive(ctx context.Context, start, end time.Time) error {
+	timeouts := 0
+	for cursor := start; cursor.Before(end); {
+		next := cursor.Add(p.chunkSize())
+		if next.After(end) {
+			next = end
+		}
+		span := next.Sub(cursor)
+		limit := flowLogTimeout
+		if canSplit(span) {
+			limit = min(limit, splitTimeout)
+		}
+		err := p.pollRangeWithin(ctx, cursor, next, limit)
+		if err == nil {
+			timeouts = 0
+			if p.pollChunk > 0 && span >= p.pollChunk && time.Since(p.pollChunkSet) >= chunkCooldown {
+				// Probe a larger size now and then.
+				p.pollChunk = (p.pollChunk * 3 / 2).Truncate(time.Second)
+				p.pollChunkSet = time.Now()
+				if p.pollChunk >= maxPollChunk {
+					p.pollChunk = 0
+				}
+			}
+			cursor = next
+			continue
+		}
+		var fetchErr *fetchError
+		if ctx.Err() != nil || !errors.As(err, &fetchErr) || !isTimeout(fetchErr.err) || !canSplit(span) {
+			return err
+		}
+		p.pollChunk = max((span / 2).Truncate(time.Second), minPollChunk)
+		p.pollChunkSet = time.Now()
+		if timeouts++; timeouts > maxSplitsPerPoll {
+			return err
+		}
+		log.Printf("Fetching %s of flow logs timed out; retrying in %s chunks", span, p.pollChunk)
+	}
+	return nil
+}
+
+// fetchError marks a failed fetch, as opposed to a failed commit.
+type fetchError struct{ err error }
+
+func (e *fetchError) Error() string { return e.err.Error() }
+func (e *fetchError) Unwrap() error { return e.err }
 
 func (p *Poller) pollObjectStore(ctx context.Context, start, end time.Time) error {
 	objects, flows, lastProcessed, pollErr := p.objectStore.Poll(ctx, p, start, end)
@@ -656,21 +736,22 @@ func (p *Poller) pollObjectStore(ctx context.Context, start, end time.Time) erro
 // each chunk independently so that progress is saved on partial failure.
 func (p *Poller) pollChunked(ctx context.Context, start, end time.Time) error {
 	totalRange := end.Sub(start)
-	numChunks := int(totalRange / maxPollChunk)
-	if totalRange%maxPollChunk != 0 {
+	size := p.chunkSize()
+	numChunks := int(totalRange / size)
+	if totalRange%size != 0 {
 		numChunks++
 	}
-	log.Printf("Large time range (%v), splitting into %d chunks of %v", totalRange.Round(time.Second), numChunks, maxPollChunk)
+	log.Printf("Large time range (%v), splitting into %d chunks of %v", totalRange.Round(time.Second), numChunks, size)
 
 	cursor := start
 	chunksCompleted := 0
 	for cursor.Before(end) {
-		chunkEnd := cursor.Add(maxPollChunk)
+		chunkEnd := cursor.Add(p.chunkSize())
 		if chunkEnd.After(end) {
 			chunkEnd = end
 		}
 
-		if err := p.pollRange(ctx, cursor, chunkEnd); err != nil {
+		if err := p.pollAdaptive(ctx, cursor, chunkEnd); err != nil {
 			log.Printf("Chunk %d/%d failed (%v to %v): %v — stopping backfill, will resume next poll",
 				chunksCompleted+1, numChunks,
 				cursor.Format(time.RFC3339), chunkEnd.Format(time.RFC3339), err)
@@ -699,13 +780,19 @@ func (p *Poller) pollChunked(ctx context.Context, start, end time.Time) error {
 
 // pollRange fetches and commits logs for a single time range.
 func (p *Poller) pollRange(ctx context.Context, start, end time.Time) error {
+	return p.pollRangeWithin(ctx, start, end, flowLogTimeout)
+}
+
+func (p *Poller) pollRangeWithin(ctx context.Context, start, end time.Time, limit time.Duration) error {
 	// Fetch logs from Tailscale API
-	logsResp, err := p.tsService.GetNetworkLogsWithContext(ctx,
+	fetchCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	logsResp, err := p.tsService.GetNetworkLogsWithContext(fetchCtx,
 		start.Format(time.RFC3339),
 		end.Format(time.RFC3339),
 	)
 	if err != nil {
-		return err
+		return &fetchError{err}
 	}
 
 	// Convert to flow logs

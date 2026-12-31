@@ -41,7 +41,7 @@ With a grouped graph:
 - `flows` holds the 200 largest flows, and `metadata.truncated` and `metadata.totalCount` say so. The log table labels its count, totals and sorting as covering only those.
 - Opening a group repeats the request with `expand=<group id>` for each open group.
 - Selecting a device or connection loads all of its flows with `graph=detail&node=<id>` (plus `peer=<id>` for a connection).
-- Search and the "My devices" scope first load `graph=nodes`, match in the browser with the usual search code, and then ask for the flows touching the matches (`digest` plus a `match` bitmap over that node list). A result of up to 1,200 nodes comes back whole; a larger one comes back grouped. A `port:` search is sent to the server as `ports`, which keeps only connections on those ports.
+- Search and the "My devices" scope first load `graph=nodes`, match in the browser with the usual search code, and then ask for the flows touching the matches (`digest` plus a `match` bitmap over that node list). A result of up to 1,200 nodes comes back whole; a larger one comes back grouped. A `port:` search is sent to the server as `ports` (up to 64 ports or ranges), which keeps only connections on those ports.
 - When nothing matches, `graph=types` lists which switched-off traffic types each node has, so the page can offer them.
 - "Load all flows" fetches the ordinary full response.
 

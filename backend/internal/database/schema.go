@@ -125,6 +125,7 @@ func NewSQLiteStoreWithOptions(dbPath string, opts SQLiteOptions) (*SQLiteStore,
 	if mmapBytes < 0 {
 		mmapBytes = 0
 	}
+	createPrivateFile(dbPath)
 	reader, err := openSQLite(dbPath, 10, 5, readerCacheKiB, mmapBytes)
 	if err != nil {
 		return nil, err
