@@ -541,7 +541,7 @@ Claude's "Add custom connector" setting connects from Anthropic's cloud rather t
 | --- | --- |
 | `whoami` | Who the tools run as: login, groups, permitted tailnets, and what `scope=mine` keeps |
 | `list_tailnets` | Which tailnets you can query, with poller status |
-| `search_devices` | Find devices by name, hostname, IP, tag, or owner login |
+| `search_devices` | Find devices by name, hostname, IP, tag, or owner login, in one tailnet or across all permitted tailnets |
 | `get_device` | One device by id, name, or IP, with tags and owner |
 | `top_talkers` | Busiest devices over a window, by bytes or flows |
 | `top_pairs` | Busiest device pairs over a window |
@@ -558,6 +558,10 @@ Claude's "Add custom connector" setting connects from Anthropic's cloud rather t
 Every tool is marked read-only and reads stored rollups. `start` and `end` take RFC3339 (`2026-01-02T15:04:05Z`) or a time relative to now (`now-2h`, `2h ago`, `last 24h`, `last week`). Windows default to the last hour and stop at 7 days. `lookback` takes durations like `24h`, `3d`, or `1w`, up to 7 days. Lists default to 20 rows, stop at 100 per page, and page with `offset` up to 1000. Physical transport is excluded unless `trafficTypes` includes `physical`. DERP relays are labeled `DERP relay`. Pass `tailnet` when more than one tailnet is configured.
 
 `flows_between`, `device_peers` and `device_timeline` also accept endpoints that exist only in flows, such as a subnet address or a node id from `top_talkers`, when the view is unscoped. A hostname that matches nothing is an error. A CIDR in `flows_between` covers up to 64 devices or addresses. `portsTruncated` marks a flow whose `ports` list is incomplete: only the 20 busiest ports per pair are kept. `device_timeline` uses one-minute buckets up to 2 hours and hourly buckets beyond. `new_connections` lists the newest pairs first.
+
+`top_talkers`, `top_pairs`, `flows_between` and `device_peers` take `port`, `tag` and `user` filters, and `new_connections` takes `tag` and `user`. `tag` and `user` match a device's tag or owner login exactly, ignoring case. `user` alone covers only untagged devices, since a tagged device's login is just whoever registered it; with `tag`, `user` narrows to the tagged devices that login registered. A pair or flow matches when either end does; `device_peers` filters the peers. `port` keeps only traffic on that service port, and byte counts cover that port alone. Flows are not counted per port, so `flowCount` is then an upper bound and `sort=flows` is refused. Ports have no index, so keep port queries to short windows on busy tailnets; a query matching too many pairs is refused. A port outside a pair's 20 busiest in a minute can be missed, and anonymized exit traffic has no ports, which `warning` points out when such traffic exists in the window.
+
+`search_devices` with `allTailnets: true` searches every tailnet the caller is granted and names each device's `tailnet`. A tailnet whose devices could not be listed appears in `unavailableTailnets`.
 
 Identity autoscope is only the initial device view, the same way the UI starts. Device tools take `scope`: `mine` or `all`. When autoscope is `user` or `groups`, the default is `mine` and results match that filter. `scope=all` clears it and returns every device in the permitted tailnets. `list_tailnets` and `stats_overview` stay tailnet-wide, matching the REST routes.
 

@@ -54,6 +54,9 @@ func (s *Service) listTailnets(v Viewer, _ listTailnetsIn) (listTailnetsOut, err
 }
 
 func (s *Service) searchDevices(ctx context.Context, v Viewer, in searchDevicesIn) (searchDevicesOut, error) {
+	if in.AllTailnets {
+		return s.searchAllTailnets(ctx, v, in)
+	}
 	binding, err := s.bind(v, in.Tailnet)
 	if err != nil {
 		return searchDevicesOut{}, err
@@ -126,10 +129,14 @@ func (s *Service) topTalkers(ctx context.Context, v Viewer, in rankedIn) (talker
 	if err != nil {
 		return talkersOut{}, err
 	}
-	rows, truncated, err := s.scanTalkers(ctx, binding.ID, start, end, types, sortKey)
+	only, err := s.parseFlowFilter(ctx, filter, binding, in.Port, in.Tag, in.User, types)
+	if err != nil {
+		return talkersOut{}, err
+	}
+	rows, truncated, err := s.filteredTalkers(ctx, only, filter, binding, start, end, types, sortKey)
 	if err != nil {
 		log.Printf("ERROR mcp top_talkers: %v", err)
-		return talkersOut{}, queryError("top talkers", err)
+		return talkersOut{}, filterQueryError("top talkers", err)
 	}
 	merged := map[string]*talkerOut{}
 	var order []string
@@ -170,7 +177,8 @@ func (s *Service) topTalkers(ctx context.Context, v Viewer, in rankedIn) (talker
 	return talkersOut{
 		Tailnet: binding.ID, Start: start, End: end, TrafficTypes: types, Sort: sortKey,
 		Limit: limit, Offset: offset, Count: len(paged), HasMore: more || truncated, Truncated: truncated,
-		Scope: scopeName, Talkers: paged,
+		Scope: scopeName, Talkers: paged, Port: only.port,
+		Warning: s.portNote(ctx, only, filter, binding, nil, start, end, types),
 	}, nil
 }
 
@@ -183,10 +191,14 @@ func (s *Service) topPairs(ctx context.Context, v Viewer, in rankedIn) (pairsOut
 	if err != nil {
 		return pairsOut{}, err
 	}
-	rows, truncated, err := s.scanPairs(ctx, binding.ID, start, end, types, sortKey)
+	only, err := s.parseFlowFilter(ctx, filter, binding, in.Port, in.Tag, in.User, types)
+	if err != nil {
+		return pairsOut{}, err
+	}
+	rows, truncated, err := s.filteredPairs(ctx, only, filter, binding, start, end, types, sortKey)
 	if err != nil {
 		log.Printf("ERROR mcp top_pairs: %v", err)
-		return pairsOut{}, queryError("top pairs", err)
+		return pairsOut{}, filterQueryError("top pairs", err)
 	}
 	type key struct{ src, dst string }
 	merged := map[key]*pairOut{}
@@ -223,7 +235,8 @@ func (s *Service) topPairs(ctx context.Context, v Viewer, in rankedIn) (pairsOut
 	return pairsOut{
 		Tailnet: binding.ID, Start: start, End: end, TrafficTypes: types, Sort: sortKey,
 		Limit: limit, Offset: offset, Count: len(paged), HasMore: more || truncated, Truncated: truncated,
-		Scope: scopeName, Pairs: paged,
+		Scope: scopeName, Pairs: paged, Port: only.port,
+		Warning: s.portNote(ctx, only, filter, binding, nil, start, end, types),
 	}, nil
 }
 
@@ -256,6 +269,10 @@ func (s *Service) flowsBetween(ctx context.Context, v Viewer, in flowsBetweenIn)
 		log.Printf("ERROR mcp flows_between devices: %v", err)
 		return flowsOut{}, fmt.Errorf("failed to list devices")
 	}
+	only, err := s.parseFlowFilter(ctx, filter, binding, in.Port, in.Tag, in.User, types)
+	if err != nil {
+		return flowsOut{}, err
+	}
 	aIDs, aCount, err := s.endpointIDs(ctx, filter, binding, devices, in.A)
 	if err != nil {
 		return flowsOut{}, err
@@ -281,10 +298,13 @@ func (s *Service) flowsBetween(ctx context.Context, v Viewer, in flowsBetweenIn)
 			return flowsOut{}, err
 		}
 	}
-	rows, err := s.h.Store().FlowsBetween(queryCtx, binding.ID, aIDs, bIDs, start, end, types)
+	rows, err := s.filteredFlows(queryCtx, only, binding.ID, aIDs, bIDs, start, end, types)
+	if errors.Is(err, errNoExitPorts) {
+		return flowsOut{}, err
+	}
 	if err != nil {
 		log.Printf("ERROR mcp flows_between: %v", err)
-		return flowsOut{}, queryError("flows", err)
+		return flowsOut{}, filterQueryError("flows", err)
 	}
 	flows := make([]flowOut, 0, len(rows))
 	for _, row := range rows {
@@ -318,7 +338,7 @@ func (s *Service) flowsBetween(ctx context.Context, v Viewer, in flowsBetweenIn)
 	paged, more := page(flows, 0, limit)
 	return flowsOut{
 		Tailnet: binding.ID, Start: start, End: end, TrafficTypes: types,
-		Count: len(paged), HasMore: more, Scope: scopeName, Flows: paged,
+		Count: len(paged), HasMore: more, Scope: scopeName, Flows: paged, Port: only.port,
 	}, nil
 }
 
@@ -362,10 +382,14 @@ func (s *Service) devicePeers(ctx context.Context, v Viewer, in deviceIn) (peers
 	queryCtx, cancel := context.WithTimeout(ctx, handlers.DefaultQueryTimeout)
 	defer cancel()
 	const peerScan = 500
-	rows, err := s.h.Store().ListDevicePeers(queryCtx, binding.ID, ids, start, end, types, peerScan)
+	only, err := s.parseFlowFilter(ctx, filter, binding, in.Port, in.Tag, in.User, types)
+	if err != nil {
+		return peersOut{}, err
+	}
+	rows, err := s.filteredPeers(queryCtx, only, binding.ID, ids, start, end, types, peerScan)
 	if err != nil {
 		log.Printf("ERROR mcp device_peers: %v", err)
-		return peersOut{}, queryError("device peers", err)
+		return peersOut{}, filterQueryError("device peers", err)
 	}
 	peers := make([]peerOut, 0, len(rows))
 	for _, row := range rows {
@@ -383,7 +407,8 @@ func (s *Service) devicePeers(ctx context.Context, v Viewer, in deviceIn) (peers
 		Tailnet: binding.ID, NodeID: device.id, Name: device.name,
 		Start: start, End: end, TrafficTypes: types,
 		Limit: limit, Offset: offset, Count: len(paged), HasMore: more || len(rows) == peerScan,
-		Truncated: len(rows) == peerScan, Scope: scopeName, Peers: paged,
+		Truncated: len(rows) == peerScan, Scope: scopeName, Peers: paged, Port: only.port,
+		Warning: s.portNote(ctx, only, filter, binding, ids, start, end, types),
 	}, nil
 }
 
@@ -518,10 +543,16 @@ func (s *Service) newConnections(ctx context.Context, v Viewer, in newConnection
 	query := database.NewPairQuery{Lookback: lookback, Limit: maxNewPairs, MaxLimit: maxNewPairs, TrafficTypes: types}
 	var rows []database.NewPair
 	truncated := false
-	if filter != nil {
+	only, err := s.parseFlowFilter(ctx, filter, binding, 0, in.Tag, in.User, types)
+	if err != nil {
+		return newConnectionsOut{}, err
+	}
+	if only.byDevice {
+		query.NodeIDs = only.ids
+	} else if filter != nil {
 		query.NodeIDs = scopedIDs(filter, binding.Poller, aliases)
 	}
-	if filter == nil || len(query.NodeIDs) > 0 {
+	if (filter == nil && !only.byDevice) || len(query.NodeIDs) > 0 {
 		if rows, truncated, err = s.h.Store().ListNewPairs(queryCtx, binding.ID, start, end, query); err != nil {
 			log.Printf("ERROR mcp new_connections: %v", err)
 			return newConnectionsOut{}, queryError("new connections", err)
@@ -601,6 +632,9 @@ func (s *Service) rankArgs(v Viewer, in rankedIn) (handlers.TailnetBinding, time
 	switch in.Sort {
 	case "", database.RankSortBytes:
 	case database.RankSortFlows:
+		if in.Port != 0 {
+			return handlers.TailnetBinding{}, time.Time{}, time.Time{}, nil, "", 0, 0, fmt.Errorf("sort=flows is not available with a port filter, because flows are not counted per port; use sort=bytes")
+		}
 		sortKey = database.RankSortFlows
 	default:
 		return handlers.TailnetBinding{}, time.Time{}, time.Time{}, nil, "", 0, 0, fmt.Errorf("sort must be bytes or flows")
