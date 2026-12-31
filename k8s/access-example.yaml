@@ -44,5 +44,5 @@ spec:
               value: "false"
           readinessProbe:
             httpGet:
-              path: /health
+              path: /ready
               port: http

@@ -129,9 +129,12 @@ spec:
               port: 8080
             initialDelaySeconds: 10
             periodSeconds: 30
+          # /health answers 200 while the database loads; /ready answers 503
+          # until tsflow can serve data, so only /ready keeps the pod out of
+          # the Service during startup.
           readinessProbe:
             httpGet:
-              path: /health
+              path: /ready
               port: 8080
             initialDelaySeconds: 5
             periodSeconds: 10

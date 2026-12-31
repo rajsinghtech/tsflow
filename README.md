@@ -227,7 +227,7 @@ TSFlow can embed a Tailscale node and serve itself directly on your tailnet, eli
 | `TSFLOW_TAGS` | Comma-separated ACL tags (e.g. `tag:tsflow`) | - |
 | `TSFLOW_FUNNEL` | Expose via Tailscale Funnel. Refused when more than one tailnet is configured. | `false` |
 | `TSFLOW_STATE_DIR` | tsnet state persistence directory | `./data/tsnet-state` |
-| `TSFLOW_HEALTH_PORT` | Also serve `GET /health`, and nothing else, on this plain port. For Kubernetes probes, which cannot reach the tailnet. Only valid with `TSFLOW_SERVE=true`. | - |
+| `TSFLOW_HEALTH_PORT` | Also serve `GET /health` and `GET /ready`, and nothing else, on this plain port. For Kubernetes probes, which cannot reach the tailnet. Only valid with `TSFLOW_SERVE=true`. | - |
 
 ##### Workload Identity Federation
 
