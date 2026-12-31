@@ -70,6 +70,8 @@ The client id and the audience are not secrets. The ID token is. The file format
 
 A file and an inline token together are a startup error. Audience may be set next to a file or an inline token. That is the Kubernetes shape: the projected token's audience is also recorded in config, and startup checks that the JWT `aud` claim includes it. Audience without a token is platform discovery. On GCP metadata, AWS STS `GetWebIdentityToken`, or GitHub Actions, omit the token and set the audience.
 
+A missing or invalid token file in a tailnets file stops startup. Set `TSFLOW_ISOLATE_TAILNET_FAILURES=true` to start the other tailnets and retry that one every minute.
+
 On Kubernetes, the usual source is a projected service account token whose audience is the federated identity's audience. tsflow reads that file again before the cached JWT expires. It does not ask the platform for another token.
 
 OAuth scopes on a WIF entry are ignored. The federated identity already has its scopes.

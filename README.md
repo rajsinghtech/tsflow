@@ -145,6 +145,8 @@ tailnets:
 
 `prod` reads a GCS bucket with Application Default Credentials. `staging` assumes a role in another account with a Google-issued ID token. `lab` has no streaming bucket and uses the Tailscale API logs endpoint.
 
+By default one entry that cannot be set up, such as one whose token file is missing, stops tsflow. With `TSFLOW_ISOLATE_TAILNET_FAILURES=true` the other tailnets start and that entry is listed as unhealthy: its poller is stopped (`tsflow_poller_up` is 0) and `lastError` says why. Flows it stored earlier stay readable until `TSFLOW_RETENTION` removes them. tsflow tries the entry again every minute and starts it once it works, so a token file that shows up late needs no restart. An audit source that cannot be opened is likewise left off for that tailnet only, until the next restart. A file that does not parse, an unknown field, a missing or duplicate id, and a file where no entry works still stop startup.
+
 JSON uses the same fields:
 
 ```json

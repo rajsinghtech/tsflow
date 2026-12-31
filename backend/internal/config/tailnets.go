@@ -54,6 +54,9 @@ type TailnetSpec struct {
 	// Audit is the optional audit block from the tailnets file. Nil means
 	// the entry has none. Use ResolveAudit for the effective source.
 	Audit *AuditSource
+	// SetupError is set when TSFLOW_ISOLATE_TAILNET_FAILURES kept an entry
+	// that failed to resolve. Such a spec has no credentials.
+	SetupError *TailnetSetupError
 }
 
 // ServiceConfig returns the Tailscale client settings for this tailnet.
@@ -161,18 +164,37 @@ func parseTailnetsFile(path string, global *Config) ([]TailnetSpec, error) {
 		return nil, fmt.Errorf("TSFLOW_TAILNETS_FILE %s does not list any tailnets", path)
 	}
 
+	isolate, err := LoadIsolateTailnetFailures()
+	if err != nil {
+		return nil, err
+	}
+	var firstFailure error
+	failed := 0
 	specs := make([]TailnetSpec, 0, len(entries))
 	seen := make(map[string]struct{}, len(entries))
 	for i, entry := range entries {
 		spec, err := entry.resolve(i, global)
 		if err != nil {
-			return nil, fmt.Errorf("TSFLOW_TAILNETS_FILE: %w", err)
+			isolated := false
+			if isolate {
+				spec, isolated = entry.isolatedSpec(i, global, err)
+			}
+			if !isolated {
+				return nil, fmt.Errorf("TSFLOW_TAILNETS_FILE: %w", err)
+			}
+			if firstFailure == nil {
+				firstFailure = err
+			}
+			failed++
 		}
 		if _, ok := seen[spec.ID]; ok {
 			return nil, fmt.Errorf("TSFLOW_TAILNETS_FILE: duplicate tailnet id %q", spec.ID)
 		}
 		seen[spec.ID] = struct{}{}
 		specs = append(specs, spec)
+	}
+	if failed == len(specs) {
+		return nil, fmt.Errorf("TSFLOW_TAILNETS_FILE: no tailnet could be set up: %w", firstFailure)
 	}
 	return specs, nil
 }

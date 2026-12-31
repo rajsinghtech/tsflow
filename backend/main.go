@@ -216,7 +216,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("Configuration error: %v", err)
 	}
-	registry, err := services.NewRegistry(ctx, tailnets, store, pollerConfig)
+	newRegistry := services.NewRegistry
+	if isolate, _ := config.LoadIsolateTailnetFailures(); isolate { // checked by cfg.Validate
+		newRegistry = services.NewIsolatingRegistry
+	}
+	registry, err := newRegistry(ctx, tailnets, store, pollerConfig)
 	if err != nil {
 		log.Fatalf("Failed to configure tailnets: %v", err)
 	}

@@ -247,6 +247,9 @@ func (ts *TailscaleService) doRequest(ctx context.Context, endpoint string) ([]b
 }
 
 func (ts *TailscaleService) isRetryableError(err error) bool {
+	if errors.Is(err, errTailnetUnavailable) {
+		return false
+	}
 	return utils.IsRetryable(err)
 }
 
