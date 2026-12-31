@@ -61,6 +61,7 @@ function normalizeNodeType(raw: string, ctx: NormalizeContext): NodeType {
   if (raw.startsWith("ipset:")) return "ipset";
   if (raw.startsWith("svc:")) return "service";
   if (ctx.hosts.has(raw)) return "host";
+  if (raw.startsWith("host:") && ctx.hosts.has(raw.slice(5))) return "host";
   if (isCidr(raw)) return "cidr";
   if (isIp(raw)) return "ip";
   if (raw.includes("@") || raw.startsWith("user:") || raw.startsWith("@")) return "user";
@@ -72,8 +73,8 @@ function parseAclDst(raw: string): { selector: string; ports: string[] | undefin
 		const close = raw.indexOf("]:");
 		const selector = close > 1 ? raw.slice(1, close) : raw;
 		const portSpec = close > 1 ? raw.slice(close + 2) : "";
-		if (close > 1 && isValidPortSpec(portSpec)) {
-			return { selector, ports: [portSpec] };
+		if (close > 1 && isValidPortSpecList(portSpec)) {
+			return { selector, ports: portSpec.split(",") };
 		}
 		// Preserve the endpoint selector while retaining an impossible port so
 		// malformed bracketed IPv6 destinations cannot match as unrestricted
@@ -201,9 +202,10 @@ function addAccessEdges(
 function parseAcls(builder: Builder, policy: TailnetPolicy): void {
   const rules = policy.acls ?? [];
   rules.forEach((rule: AclRule, index) => {
-    const src = ensureArray(rule.src);
+    const src = ensureArray(rule.src ?? rule.users);
+    const srcPosture = ensureArray(rule.srcPosture);
 
-    ensureArray(rule.dst).forEach((raw, dstIndex) => {
+    ensureArray(rule.dst ?? rule.ports).forEach((raw, dstIndex) => {
       const parsed = parseAclDst(raw);
       if (parsed.selector.startsWith("svc:")) {
         builder.addWarning({
@@ -219,8 +221,9 @@ function parseAcls(builder: Builder, policy: TailnetPolicy): void {
       // edge accept every port mentioned by any other destination.
       addAccessEdges(builder, "acls", index, src, [parsed.selector], {
         action: rule.action,
-        proto: rule.proto,
-        ports: parsed.ports
+        proto: typeof rule.proto === "number" ? String(rule.proto) : rule.proto,
+        ports: parsed.ports,
+        ...(srcPosture.length ? { srcPosture } : {})
       });
     });
   });
@@ -302,14 +305,40 @@ function parseRelations(builder: Builder, policy: TailnetPolicy): void {
   }
 }
 
+const POLICY_KEYS = ["groups", "hosts", "tagOwners", "ipsets", "grants", "acls", "ssh", "defaultSrcPosture"];
+const RULE_KEYS = ["src", "dst", "ip", "app", "srcPosture", "via", "action", "proto", "users", "ports", "checkPeriod", "acceptEnv"];
+
+// Tailscale reads policy keys case-insensitively, so "ACLs" is "acls".
+function canonicalKeys<T>(value: T, keys: string[]): T {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    out[keys.find((known) => known.toLowerCase() === key.toLowerCase()) ?? key] = entry;
+  }
+  return out as T;
+}
+
+function canonicalPolicy(raw: TailnetPolicy): TailnetPolicy {
+  const policy = canonicalKeys(raw, POLICY_KEYS);
+  for (const section of ["grants", "acls", "ssh"] as const) {
+    const rules = policy[section] as object[] | undefined;
+    if (Array.isArray(rules)) (policy as Record<string, unknown>)[section] = rules.map((rule) => canonicalKeys(rule, RULE_KEYS));
+  }
+  return policy;
+}
+
+function listMap(value: Record<string, string[]> | undefined): Record<string, string[]> {
+  return Object.fromEntries(Object.entries(value ?? {}).map(([name, list]) => [name, ensureArray(list)]));
+}
+
 export function parsePolicyText(policyText: string): ParseResult {
   const parseErrors: ParseError[] = [];
-  const parsed = parseJsonc(policyText, parseErrors, {
+  const raw = parseJsonc(policyText, parseErrors, {
     allowTrailingComma: true,
     disallowComments: false
   }) as TailnetPolicy | undefined;
 
-  if (parseErrors.length > 0 || !parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+  if (parseErrors.length > 0 || !raw || typeof raw !== "object" || Array.isArray(raw)) {
     const errors = parseErrors.length
       ? parseErrors.map((err) => `${printParseErrorCode(err.error)} at offset ${err.offset}`)
       : ["Policy must be a JSON object."];
@@ -324,6 +353,7 @@ export function parsePolicyText(policyText: string): ParseResult {
     };
   }
 
+  const parsed = canonicalPolicy(raw);
   const ctx: NormalizeContext = {
     hosts: new Set(Object.keys(parsed.hosts ?? {}))
   };
@@ -335,7 +365,16 @@ export function parsePolicyText(policyText: string): ParseResult {
   parseSsh(builder, parsed);
 
   return {
-    graph: builder.build(),
+    graph: {
+      ...builder.build(),
+      definitions: {
+        groups: listMap(parsed.groups),
+        hosts: Object.fromEntries(Object.entries(parsed.hosts ?? {}).map(([name, value]) => [name, String(value).trim()])),
+        ipsets: listMap(parsed.ipsets),
+        defaultSrcPosture: ensureArray(parsed.defaultSrcPosture),
+        defaultAllowAll: !("acls" in parsed) && !("grants" in parsed)
+      }
+    },
     errors: []
   };
 }

@@ -101,6 +101,8 @@ export interface NetworkLinkDirection {
 	target: string;
 	protocol: Protocol;
 	ports: Set<number>;
+	// IANA number, kept only when protocol is 'other' and the number is known.
+	protoNumber?: number;
 }
 
 // DeviceScope is the optional "My devices" view. Null means the
