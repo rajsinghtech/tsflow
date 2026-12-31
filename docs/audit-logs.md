@@ -41,8 +41,8 @@ days, so the first poll can backfill at most 90 days.
 
 With a tailnets file, give each tailnet its own `audit:` block. The
 `TSFLOW_AUDIT_*` variables fill in anything a block leaves out. A tailnet
-without a block is not read (unless it's the only tailnet), so two tailnets
-never share one prefix by accident.
+without a block is not read (unless it's the only tailnet). Two blocks that
+resolve to the same bucket and prefix stop startup.
 
 ```yaml
 tailnets:

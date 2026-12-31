@@ -108,6 +108,8 @@ type Config struct {
 	// credential of its own.
 	TsnetAuthKey      string
 	TsnetClientSecret string
+	// bucketDefaulted means FlowObjectStoreBucket holds the built-in name.
+	bucketDefaulted bool
 	// invalidBools are boolean variables whose value did not parse.
 	invalidBools []string
 	// Access is opt-in tailnet identity. The zero value leaves requests open.
@@ -186,6 +188,7 @@ func Load() *Config {
 	cfg.invalidBools = invalidBools
 	cfg.TsnetAuthKey = strings.TrimSpace(firstEnv("TS_AUTHKEY", "TS_AUTH_KEY"))
 	cfg.TsnetClientSecret = strings.TrimSpace(os.Getenv("TS_CLIENT_SECRET"))
+	cfg.bucketDefaulted = getEnvWithFallback("TSFLOW_S3_BUCKET") == "" && getEnvWithFallback("TAILSCALE_LOGS_S3_BUCKET") == ""
 	cfg.Access = cfg.loadAccess()
 	return cfg
 }
@@ -236,7 +239,7 @@ func (c *Config) Validate() error {
 	if err := validateDuration("TSFLOW_POLL_INTERVAL", c.PollInterval, false); err != nil {
 		return err
 	}
-	if err := validateDuration("TSFLOW_INITIAL_BACKFILL", c.InitialBackfill, false); err != nil {
+	if _, err := ParseInitialBackfill(c.InitialBackfill); err != nil {
 		return err
 	}
 	if _, err := c.GraphCacheBytes(); err != nil {
@@ -254,7 +257,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	if c.Retention != "" {
-		if err := validateDuration("TSFLOW_RETENTION", c.Retention, true); err != nil {
+		if _, err := ParseRetention(c.Retention); err != nil {
 			return err
 		}
 	}
@@ -273,7 +276,8 @@ func (c *Config) Validate() error {
 	if _, err := LoadIsolateTailnetFailures(); err != nil {
 		return err
 	}
-	if _, err := c.ResolveTailnets(); err != nil {
+	tailnets, err := c.ResolveTailnets()
+	if err != nil {
 		return err
 	}
 	if c.TsnetFunnel {
@@ -305,7 +309,7 @@ func (c *Config) Validate() error {
 		return err
 	}
 
-	if err := c.validateAuditAccess(); err != nil {
+	if err := c.validateAuditAccess(tailnets); err != nil {
 		return err
 	}
 	if _, err := LoadAccessLogMode(c.Access.Enabled); err != nil {
@@ -386,7 +390,7 @@ func (c *Config) validateObjectStore(backend string) error {
 		return nil
 	}
 	if c.objectStoreAuth() == ObjectStoreAuthAWSDefault {
-		if strings.TrimSpace(c.FlowObjectStoreBucket) == "" {
+		if c.processBucketMissing() {
 			return errors.New("TSFLOW_S3_AUTH=aws_default requires TSFLOW_S3_BUCKET")
 		}
 		if strings.TrimSpace(c.FlowObjectStoreRegion) == "" {
@@ -402,6 +406,8 @@ func (c *Config) validateObjectStore(backend string) error {
 		return errors.New("s3 flow backend requires TSFLOW_S3_BUCKET, TSFLOW_S3_ENDPOINT, TSFLOW_S3_ACCESS_KEY_ID, and TSFLOW_S3_SECRET_ACCESS_KEY")
 	} else if err := c.validateObjectStoreEndpoint(true); err != nil {
 		return err
+	} else if c.processBucketMissing() && cloudProvider(FlowBackendS3, c.FlowObjectStoreEndpoint) != "" {
+		return errors.New("TSFLOW_S3_BUCKET is required for AWS S3 and Google Cloud Storage endpoints")
 	}
 	if err := validateDuration("TSFLOW_S3_LOOKBACK", c.FlowObjectStoreLookback, false); err != nil {
 		return err
@@ -426,8 +432,17 @@ func (c *Config) validateWebIdentityTokenFile() error {
 	return readNonEmptyFile("TSFLOW_S3_WEB_IDENTITY_TOKEN_FILE", file)
 }
 
-func (c *Config) validateGCS() error {
+// processBucketMissing reports a missing bucket for a cloud store. With a
+// tailnets file each entry may name its own, which ResolveTailnets checks.
+func (c *Config) processBucketMissing() bool {
 	if strings.TrimSpace(c.FlowObjectStoreBucket) == "" {
+		return true
+	}
+	return c.bucketDefaulted && strings.TrimSpace(c.TailnetsFile) == ""
+}
+
+func (c *Config) validateGCS() error {
+	if c.processBucketMissing() {
 		return errors.New("TSFLOW_FLOW_BACKEND=gcs requires TSFLOW_S3_BUCKET")
 	}
 	if strings.TrimSpace(c.FlowObjectStoreEndpoint) != "" {

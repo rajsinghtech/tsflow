@@ -252,6 +252,10 @@ func (s *SQLiteStore) Init(ctx context.Context) error {
 		return err
 	}
 
+	if err := s.ensureRetentionReview(ctx); err != nil {
+		return fmt.Errorf("failed to record tailnets for retention review: %w", err)
+	}
+
 	log.Printf("Database initialized at %s", s.dbPath)
 	return nil
 }

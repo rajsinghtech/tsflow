@@ -413,6 +413,7 @@ func TestObjectStoreAuthModes(t *testing.T) {
 			set: func() {
 				t.Setenv("TAILSCALE_API_KEY", "tskey-test")
 				t.Setenv("TSFLOW_FLOW_BACKEND", "gcs")
+				t.Setenv("TSFLOW_S3_BUCKET", "example-flow-logs")
 				t.Setenv("TSFLOW_S3_AUTH", "gcs_adc")
 				t.Setenv("TSFLOW_S3_ACCESS_KEY_ID", "access")
 				t.Setenv("TSFLOW_S3_SECRET_ACCESS_KEY", "secret")
@@ -424,6 +425,7 @@ func TestObjectStoreAuthModes(t *testing.T) {
 			set: func() {
 				t.Setenv("TAILSCALE_API_KEY", "tskey-test")
 				t.Setenv("TSFLOW_FLOW_BACKEND", "gcs")
+				t.Setenv("TSFLOW_S3_BUCKET", "example-flow-logs")
 				t.Setenv("TSFLOW_S3_ENDPOINT", "https://storage.googleapis.com")
 			},
 			want: "does not use TSFLOW_S3_ENDPOINT",

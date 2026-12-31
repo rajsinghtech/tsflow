@@ -103,6 +103,23 @@ An entry may override `flow_backend` (`api`, `s3`, `gcs`, or `off`), `bucket`, `
 
 `TSFLOW_S3_WEB_IDENTITY_TOKEN_FILE`, or `web_identity_token_file` on a tailnet, changes that hop. The role is assumed with STS `AssumeRoleWithWebIdentity` and the OIDC token in the file. A Google-issued ID token is the usual cross-account case: the token's audience is the IAM OIDC provider, and the role trusts that provider. tsflow reads the file again when the cached credentials expire, and it trims whitespace. It does not call `config.LoadDefaultConfig` for that client. `AWS_ACCESS_KEY_ID`, `AWS_ROLE_ARN`, and `AWS_WEB_IDENTITY_TOKEN_FILE` are not consulted, so two tailnets can assume two roles from two token files in one process. A role without a token file still uses the default chain. Startup checks that the file exists and is non-empty. It does not call STS.
 
+### Reader permissions
+
+tsflow only lists and reads objects. On S3, grant the reader role `s3:ListBucket` on the bucket and `s3:GetObject` on the prefix:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::example-flow-logs",
+     "Condition": {"StringLike": {"s3:prefix": ["network/*"]}}},
+    {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::example-flow-logs/network/*"}
+  ]
+}
+```
+
+Add `kms:Decrypt` if the bucket uses a customer managed KMS key. On GCS, grant `roles/storage.objectViewer` on the bucket.
+
 ### Tailscale log streaming is not the reader
 
 Tailscale can stream network flow logs into a bucket. On Tailscale's side that configuration is an IAM role ARN plus an external ID. Tailscale's servers assume the role and write objects. tsflow is a different principal that reads those objects. How the objects arrive and how tsflow authenticates are separate. `aws_default` configures the reader only.
@@ -148,12 +165,13 @@ S3-compatible GCS, unchanged static mode:
 ```
 TSFLOW_FLOW_BACKEND=s3
 TSFLOW_S3_AUTH=static
+TSFLOW_S3_BUCKET=example-flow-logs
 TSFLOW_S3_ENDPOINT=https://storage.googleapis.com
 TSFLOW_S3_ACCESS_KEY_ID=<hmac key>
 TSFLOW_S3_SECRET_ACCESS_KEY=<hmac secret>
 ```
 
-`static` may be omitted. Unset auth with an endpoint and keys is the same mode.
+`static` may be omitted. Unset auth with an endpoint and keys is the same mode. A bucket is required for AWS and Google Cloud Storage endpoints.
 
 Native GCS:
 
@@ -189,6 +207,7 @@ tailnets:
         - all:read
   - id: west
     tailnet: west.example.com
+    s3_prefix: west/network/
     auth:
       type: api_key
       api_key_env: WEST_TAILSCALE_API_KEY
