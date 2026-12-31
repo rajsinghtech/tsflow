@@ -34,6 +34,8 @@ type auditSearchIn struct {
 	Query      string   `json:"query,omitempty" jsonschema:"Free text matched against actor, target, event name and details."`
 	Limit      int      `json:"limit,omitempty" jsonschema:"Maximum events. Defaults to 50, clamped to 200."`
 	Cursor     string   `json:"cursor,omitempty" jsonschema:"nextCursor from a previous call, to read the next (older) page."`
+	EventID    int64    `json:"eventId,omitempty" jsonschema:"Read one event by its id, with a longer diff. Leave out the other filters."`
+	DiffOffset int      `json:"diffOffset,omitempty" jsonschema:"With eventId, the nextDiffOffset from an earlier result, to read the rest of a truncated diff."`
 }
 
 type auditEventOut struct {
@@ -52,6 +54,12 @@ type auditEventOut struct {
 	Details      string `json:"details,omitempty"`
 	Error        string `json:"error,omitempty"`
 	EventGroupID string `json:"eventGroupID,omitempty"`
+
+	Diff           string `json:"diff,omitempty" jsonschema:"Unified diff from old to new, computed from the full values. Present for policy file edits and for other changes too long to show whole in old and new."`
+	LinesAdded     int    `json:"linesAdded,omitempty"`
+	LinesRemoved   int    `json:"linesRemoved,omitempty"`
+	DiffTruncated  bool   `json:"diffTruncated,omitempty" jsonschema:"True when diff was cut short. Call audit_search with eventId and diffOffset=nextDiffOffset for the rest."`
+	NextDiffOffset int    `json:"nextDiffOffset,omitempty"`
 }
 
 type auditSearchOut struct {
@@ -60,6 +68,7 @@ type auditSearchOut struct {
 	End        string          `json:"end"`
 	Events     []auditEventOut `json:"events"`
 	NextCursor string          `json:"nextCursor,omitempty"`
+	Warning    string          `json:"warning,omitempty"`
 }
 
 type userLastLoginIn struct {
@@ -75,6 +84,7 @@ type userLastLoginOut struct {
 	Live         handlers.AuditLive `json:"live"`
 	Explanation  string             `json:"explanation"`
 	RecentLogins []auditEventOut    `json:"recentLogins"`
+	Warning      string             `json:"warning,omitempty"`
 }
 
 const lastLoginExplanation = "lastNodeLogin is the last time the user signed in to or re-authenticated a device; devices only do this when their key expires or the user logs in again, so it can be months old for someone who is online daily. lastConsoleLogin and lastWebLogin are browser sign-ins to the admin console or the web interface. live.user.lastSeen (users API) is the later of the last time any of the user's devices was connected and the last time they authenticated anywhere, which is the best answer to 'last active'. Audit history only goes back as far as stored events (summary.firstSeen and the retention setting)."
@@ -96,6 +106,7 @@ type auditOverviewOut struct {
 	Policy   []audit.PolicyChange  `json:"policyChanges"`
 	Keys     []audit.KeyLifecycle  `json:"keys"`
 	Settings []audit.SettingChange `json:"settings"`
+	Warning  string                `json:"warning,omitempty"`
 }
 
 type dayCount struct {
@@ -105,7 +116,7 @@ type dayCount struct {
 
 type deviceAuditIn struct {
 	Tailnet string `json:"tailnet,omitempty" jsonschema:"Tailnet id. Omit when one tailnet is configured, or when the id default is permitted."`
-	NodeID  string `json:"nodeId" jsonschema:"The device's node id (from search_devices or get_device)."`
+	NodeID  string `json:"nodeId" jsonschema:"The device's node id, hostname, name, or IP address (from search_devices or get_device). A removed device is found by the name recorded in the audit log."`
 	Limit   int    `json:"limit,omitempty" jsonschema:"Recent events to include. Defaults to 20, clamped to 200."`
 }
 
@@ -113,6 +124,7 @@ type deviceAuditOut struct {
 	Tailnet string             `json:"tailnet"`
 	Summary *audit.NodeSummary `json:"summary"`
 	Events  []auditEventOut    `json:"events"`
+	Warning string             `json:"warning,omitempty"`
 }
 
 var (
@@ -130,7 +142,7 @@ func (s *Service) addAuditTools(server *mcp.Server, v Viewer) {
 	}
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "audit_search",
-		Description: "Search Tailscale configuration audit logs: who changed what and when (logins, device approvals, tag and route changes, policy file edits, keys, settings). Newest first. Events use TARGET.ACTION[.PROPERTY] names. Use nextCursor to page back in time.",
+		Description: "Search Tailscale configuration audit logs: who changed what and when (logins, device approvals, tag and route changes, policy file edits, keys, settings). Newest first. Policy file edits carry a unified diff of what changed; read it instead of old and new, which are cut at 2000 bytes. Events use TARGET.ACTION[.PROPERTY] names. Use nextCursor to page back in time.",
 		InputSchema: auditSearchInSchema,
 		Annotations: readOnly("Audit log search"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in auditSearchIn) (*mcp.CallToolResult, auditSearchOut, error) {
@@ -157,7 +169,7 @@ func (s *Service) addAuditTools(server *mcp.Server, v Viewer) {
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "device_audit",
-		Description: "One device's configuration history from the audit log: when it was added and by whom, approval, last login and logout, key expiry (time, disabled, expired), current tags and routes, Tailnet Lock signing, whether it is ephemeral or deleted, plus its newest audit events.",
+		Description: "One device's configuration history from the audit log, by node id, hostname, name, or IP: when it was added and by whom, approval, last login and logout, key expiry (time, disabled, expired), current tags and routes, Tailnet Lock signing, whether it is ephemeral or deleted, plus its newest audit events.",
 		InputSchema: deviceAuditInSchema,
 		Annotations: readOnly("Device audit history"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deviceAuditIn) (*mcp.CallToolResult, deviceAuditOut, error) {
@@ -167,7 +179,7 @@ func (s *Service) addAuditTools(server *mcp.Server, v Viewer) {
 }
 
 func (s *Service) auditOverview(ctx context.Context, v Viewer, in auditOverviewIn) (auditOverviewOut, error) {
-	binding, err := s.bind(v, in.Tailnet)
+	binding, warning, err := s.bindAudit(ctx, v, in.Tailnet)
 	if err != nil {
 		return auditOverviewOut{}, err
 	}
@@ -193,7 +205,7 @@ func (s *Service) auditOverview(ctx context.Context, v Viewer, in auditOverviewI
 		return auditOverviewOut{}, errors.New("failed to read audit logs")
 	}
 	out := auditOverviewOut{Tailnet: binding.ID, Start: start.Format(time.RFC3339), End: end.Format(time.RFC3339),
-		Totals: map[string]int64{}, Policy: ins.Policy, Keys: ins.Keys, Settings: ins.Settings, Busiest: []dayCount{}}
+		Totals: map[string]int64{}, Policy: ins.Policy, Keys: ins.Keys, Settings: ins.Settings, Busiest: []dayCount{}, Warning: warning}
 	buckets := append([]audit.HistogramBucket(nil), ins.Histogram.Buckets...)
 	for _, b := range buckets {
 		out.Failed += b.Failed
@@ -216,7 +228,7 @@ func (s *Service) deviceAudit(ctx context.Context, v Viewer, in deviceAuditIn) (
 	if nodeID == "" {
 		return deviceAuditOut{}, errors.New("nodeId is required")
 	}
-	binding, err := s.bind(v, in.Tailnet)
+	binding, warning, err := s.bindAudit(ctx, v, in.Tailnet)
 	if err != nil {
 		return deviceAuditOut{}, err
 	}
@@ -227,22 +239,44 @@ func (s *Service) deviceAudit(ctx context.Context, v Viewer, in deviceAuditIn) (
 	if limit > auditMaxLimit {
 		limit = auditMaxLimit
 	}
-	summary, page, err := s.h.AuditNode(ctx, binding, nodeID, limit)
+	summary, page, note, err := s.resolveAuditNode(ctx, binding, nodeID, limit)
 	if err != nil {
-		log.Printf("ERROR mcp device_audit: %v", err)
-		return deviceAuditOut{}, errors.New("failed to read audit logs")
+		return deviceAuditOut{}, err
 	}
-	out := deviceAuditOut{Tailnet: binding.ID, Summary: summary, Events: make([]auditEventOut, 0, len(page.Events))}
+	out := deviceAuditOut{Tailnet: binding.ID, Summary: summary, Events: make([]auditEventOut, 0, len(page.Events)),
+		Warning: strings.TrimSpace(warning + " " + note)}
+	diffBytes := 0
 	for _, e := range page.Events {
-		out.Events = append(out.Events, toAuditEventOut(e))
+		event := toAuditEventOut(e)
+		limit := maxAuditDiff
+		if diffBytes >= maxAuditPageDiffs {
+			limit = maxAuditValue / 4
+		}
+		event.setDiff(auditEventDiff(e), 0, limit)
+		diffBytes += len(event.Diff)
+		out.Events = append(out.Events, event)
 	}
 	return out, nil
 }
 
 func (s *Service) auditSearch(ctx context.Context, v Viewer, in auditSearchIn) (auditSearchOut, error) {
-	binding, err := s.bind(v, in.Tailnet)
+	binding, warning, err := s.bindAudit(ctx, v, in.Tailnet)
 	if err != nil {
 		return auditSearchOut{}, err
+	}
+	if err := checkAuditCategories(in.Category); err != nil {
+		return auditSearchOut{}, err
+	}
+	if in.EventID != 0 {
+		out, err := s.auditSearchEvent(ctx, binding, in)
+		if err != nil {
+			return auditSearchOut{}, err
+		}
+		out.Warning = warning
+		return out, nil
+	}
+	if in.DiffOffset != 0 {
+		return auditSearchOut{}, errors.New("diffOffset needs eventId")
 	}
 	now := time.Now().UTC()
 	end := now
@@ -281,10 +315,18 @@ func (s *Service) auditSearch(ctx context.Context, v Viewer, in auditSearchIn) (
 	}
 	out := auditSearchOut{
 		Tailnet: binding.ID, Start: start.Format(time.RFC3339), End: end.Format(time.RFC3339),
-		Events: make([]auditEventOut, 0, len(page.Events)), NextCursor: page.NextCursor,
+		Events: make([]auditEventOut, 0, len(page.Events)), NextCursor: page.NextCursor, Warning: warning,
 	}
-	for _, e := range page.Events {
-		out.Events = append(out.Events, toAuditEventOut(e))
+	diffBytes := 0
+	for i, e := range page.Events {
+		if diffBytes >= maxAuditPageDiffs {
+			last := page.Events[i-1]
+			out.NextCursor = audit.FormatCursor(last.EventTime.UnixNano(), last.ID)
+			break
+		}
+		event := withAuditDiff(e)
+		diffBytes += len(event.Diff)
+		out.Events = append(out.Events, event)
 	}
 	return out, nil
 }
@@ -294,19 +336,29 @@ func (s *Service) userLastLogin(ctx context.Context, v Viewer, in userLastLoginI
 	if login == "" {
 		return userLastLoginOut{}, errors.New("login is required")
 	}
-	binding, err := s.bind(v, in.Tailnet)
+	binding, warning, missing, err := s.bindAuditSource(ctx, v, in.Tailnet)
 	if err != nil {
 		return userLastLoginOut{}, err
 	}
 	live := in.Live == nil || *in.Live
+	if missing {
+		// The live API view does not depend on collected audit logs.
+		if !live || !binding.Service.HasCredentials() {
+			return userLastLoginOut{}, errNoAuditSource(binding.ID)
+		}
+		warning = fmt.Sprintf("Audit logs are not collected for tailnet %q, so the summary and recent logins are empty. Only live API data is shown.", binding.ID)
+	}
 	resp, err := s.h.AuditUser(ctx, binding, login, audit.Filter{Events: []string{"NODE.LOGIN", "ADMIN_CONSOLE.LOGIN", "WEB_INTERFACE.LOGIN"}, Limit: 10}, live)
 	if err != nil {
 		log.Printf("ERROR mcp user_last_login: %v", err)
 		return userLastLoginOut{}, errors.New("failed to read audit logs")
 	}
+	if missing && !resp.Live.Available {
+		return userLastLoginOut{}, fmt.Errorf("%w, and live API data is unavailable", errNoAuditSource(binding.ID))
+	}
 	out := userLastLoginOut{
 		Tailnet: binding.ID, Login: login, Summary: resp.Summary, Live: resp.Live,
-		Explanation: lastLoginExplanation, RecentLogins: make([]auditEventOut, 0, len(resp.Timeline.Events)),
+		Explanation: lastLoginExplanation, RecentLogins: make([]auditEventOut, 0, len(resp.Timeline.Events)), Warning: warning,
 	}
 	for _, e := range resp.Timeline.Events {
 		out.RecentLogins = append(out.RecentLogins, toAuditEventOut(e))
@@ -336,6 +388,12 @@ func toAuditEventOut(e audit.Event) auditEventOut {
 		Old: clip(string(e.Old)), New: clip(string(e.New)), Details: e.ActionDetails, Error: e.Error,
 		EventGroupID: e.EventGroupID,
 	}
+}
+
+func withAuditDiff(e audit.Event) auditEventOut {
+	out := toAuditEventOut(e)
+	out.setDiff(auditEventDiff(e), 0, maxAuditDiff)
+	return out
 }
 
 func clip(s string) string {
