@@ -59,32 +59,21 @@ func New(ctx context.Context, cfg *config.Config) (*Server, error) {
 		return nil, fmt.Errorf("tsnet up: %w", err)
 	}
 
-	var tlsLn, httpLn net.Listener
-	var err error
-
-	if cfg.TsnetFunnel {
-		tlsLn, err = srv.ListenFunnel("tcp", ":443")
-	} else {
-		tlsLn, err = srv.ListenTLS("tcp", ":443")
-	}
+	tlsLn, err := srv.ListenTLS("tcp", ":443")
 	if err != nil {
 		srv.Close()
 		return nil, fmt.Errorf("tsnet listen TLS: %w", err)
 	}
 
-	httpLn, err = srv.Listen("tcp", ":80")
+	httpLn, err := srv.Listen("tcp", ":80")
 	if err != nil {
 		tlsLn.Close()
 		srv.Close()
 		return nil, fmt.Errorf("tsnet listen HTTP: %w", err)
 	}
 
-	mode := "tailnet"
-	if cfg.TsnetFunnel {
-		mode = "funnel"
-	}
 	if domains := srv.CertDomains(); len(domains) > 0 {
-		log.Printf("tsnet: serving via %s at https://%s (443) and http://%s (80)", mode, domains[0], domains[0])
+		log.Printf("tsnet: serving via tailnet at https://%s (443) and http://%s (80)", domains[0], domains[0])
 	}
 
 	return &Server{tsServer: srv, tlsListener: tlsLn, httpListener: httpLn}, nil

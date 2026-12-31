@@ -11,7 +11,8 @@ package config_test
 // every feature added since v1.6.2 left off.
 //
 // Do not edit the frozen copy to make a test pass. A difference here means an
-// existing install would behave differently after upgrading.
+// existing install would behave differently after upgrading. Differences
+// made on purpose are listed in v180Changes and v180Rejected.
 
 import (
 	"errors"
@@ -265,7 +266,7 @@ var compatEnvKeys = []string{
 	"TAILSCALE_OAUTH_CLIENT_ID", "TAILSCALE_OAUTH_CLIENT_SECRET", "TAILSCALE_OAUTH_SCOPES",
 	"TAILSCALE_AUTH", "TAILSCALE_WIF_CLIENT_ID", "TAILSCALE_WIF_AUDIENCE",
 	"TAILSCALE_WIF_ID_TOKEN", "TAILSCALE_WIF_ID_TOKEN_FILE",
-	"PORT", "ENVIRONMENT", "ALLOWED_CORS_ORIGINS", "TSFLOW_TRUSTED_PROXIES",
+	"PORT", "TSFLOW_LISTEN_ADDR", "TSFLOW_ALLOWED_HOSTS", "ENVIRONMENT", "ALLOWED_CORS_ORIGINS", "TSFLOW_TRUSTED_PROXIES",
 	"TSFLOW_SERVE", "TSFLOW_HOSTNAME", "TSFLOW_TAGS", "TSFLOW_FUNNEL", "TSFLOW_STATE_DIR",
 	"TSFLOW_HEALTH_PORT", "TS_CLIENT_ID", "TS_ID_TOKEN", "TS_ID_TOKEN_FILE", "TS_AUDIENCE",
 	"TSFLOW_FLOW_BACKEND", "TSFLOW_S3_BUCKET", "TSFLOW_S3_PREFIX", "TSFLOW_S3_ENDPOINT",
@@ -390,6 +391,8 @@ var v162Shapes = []struct {
 	// tsnet serve mode.
 	{"tsnet oauth", env("TAILSCALE_OAUTH_CLIENT_ID", "cid", "TAILSCALE_OAUTH_CLIENT_SECRET", "csecret",
 		"TSFLOW_SERVE", "true", "TSFLOW_HOSTNAME", "tsflow", "TSFLOW_TAGS", "tag:tsflow")},
+	{"tsnet state dir", env("TAILSCALE_OAUTH_CLIENT_ID", "cid", "TAILSCALE_OAUTH_CLIENT_SECRET", "csecret",
+		"TSFLOW_SERVE", "1", "TSFLOW_FUNNEL", "f", "TSFLOW_STATE_DIR", "/data/tsnet-state", "TSFLOW_TAGS", "tag:a, tag:b")},
 	{"tsnet funnel and state dir", env("TAILSCALE_OAUTH_CLIENT_ID", "cid", "TAILSCALE_OAUTH_CLIENT_SECRET", "csecret",
 		"TSFLOW_SERVE", "1", "TSFLOW_FUNNEL", "t", "TSFLOW_STATE_DIR", "/data/tsnet-state", "TSFLOW_TAGS", "tag:a, tag:b")},
 	{"tsnet wif audience", env("TAILSCALE_OAUTH_CLIENT_ID", "cid", "TAILSCALE_OAUTH_CLIENT_SECRET", "csecret",
@@ -416,6 +419,19 @@ var v162Shapes = []struct {
 	{"reject: tsnet wif no token source", env("TAILSCALE_API_KEY", "k", "TSFLOW_SERVE", "true", "TSFLOW_TAGS", "tag:x", "TS_CLIENT_ID", "fed")},
 }
 
+// v180Rejected are shapes v1.6.2 accepted that v1.8.0 refuses on purpose.
+var v180Rejected = map[string]string{
+	"tsnet funnel and state dir": "TSFLOW_FUNNEL",
+}
+
+// v180Changes applies the defaults v1.8.0 changed on purpose to what
+// v1.6.2 loaded.
+func v180Changes(c *v162Config) {
+	if v162Fallback("ENVIRONMENT") == "" {
+		c.Environment = "production"
+	}
+}
+
 func TestV162ConfigShapesBehaveTheSame(t *testing.T) {
 	for _, tc := range v162Shapes {
 		t.Run(tc.name, func(t *testing.T) {
@@ -428,6 +444,14 @@ func TestV162ConfigShapesBehaveTheSame(t *testing.T) {
 			oldErr := old.validate()
 			cur := config.Load()
 			curErr := cur.Validate()
+
+			if want, ok := v180Rejected[tc.name]; ok {
+				if oldErr != nil || curErr == nil || !strings.Contains(curErr.Error(), want) {
+					t.Fatalf("v1.6.2 validate err=%v, current err=%v, want a refusal naming %s", oldErr, curErr, want)
+				}
+				return
+			}
+			v180Changes(old)
 
 			if (oldErr == nil) != (curErr == nil) {
 				t.Fatalf("v1.6.2 validate err=%v, current err=%v", oldErr, curErr)
@@ -530,7 +554,7 @@ func TestV162DefaultsUnchanged(t *testing.T) {
 		"TailscaleTailnet":        {cur.TailscaleTailnet, "-"},
 		"TailscaleAPIURL":         {cur.TailscaleAPIURL, "https://api.tailscale.com"},
 		"Port":                    {cur.Port, "8080"},
-		"Environment":             {cur.Environment, "development"},
+		"Environment":             {cur.Environment, "production"},
 		"TsnetHostname":           {cur.TsnetHostname, "tsflow"},
 		"TsnetStateDir":           {cur.TsnetStateDir, filepath.Join(".", "data", "tsnet-state")},
 		"FlowObjectStoreBucket":   {cur.FlowObjectStoreBucket, "tailscale-logs"},

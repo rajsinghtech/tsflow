@@ -47,7 +47,8 @@ release:
     ```bash
     docker run -d \
       --name tsflow \
-      -p 8080:8080 \
+      -p 127.0.0.1:8080:8080 \
+      -v tsflow_data:/app/data \
       -e TAILSCALE_OAUTH_CLIENT_ID=your-client-id \
       -e TAILSCALE_OAUTH_CLIENT_SECRET=your-client-secret \
       ghcr.io/rajsinghtech/tsflow:{{ .Tag }}

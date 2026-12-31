@@ -36,3 +36,16 @@ func TestCSPMiddleware(t *testing.T) {
 		t.Error("nonce without the middleware")
 	}
 }
+
+func TestSecurityHeaders(t *testing.T) {
+	r := gin.New()
+	r.Use(CSPMiddleware())
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Referrer-Policy") != "same-origin" {
+		t.Errorf("headers = %v", w.Header())
+	}
+	if csp := w.Header().Get("Content-Security-Policy"); strings.Contains(csp, "https:") {
+		t.Errorf("CSP allows outside sources: %q", csp)
+	}
+}

@@ -190,10 +190,15 @@ func do(h http.Handler, c call) *httptest.ResponseRecorder {
 	}
 	req := httptest.NewRequest(c.method, c.path, strings.NewReader(c.body))
 	req.RemoteAddr = c.from
+	req.Host = "localhost:8080"
 	if c.user != "" {
 		req.Header.Set(userHdr, c.user)
 	}
 	for k, v := range c.headers {
+		if k == "Host" {
+			req.Host = v
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	w := httptest.NewRecorder()
@@ -477,5 +482,58 @@ func TestOpenAccessWhoIs(t *testing.T) {
 	lazy.Set(fakeWhoIs{})
 	if resp, err := who.WhoIs(context.Background(), "100.64.0.9:1"); err != nil || resp.UserProfile.LoginName != "grace@example.com" {
 		t.Errorf("whois = %v, %v", resp, err)
+	}
+}
+
+func TestRouterChecksHost(t *testing.T) {
+	foreign := map[string]string{"Host": "rebind.example.com"}
+	r := newRouterFixture(t, map[string]string{"TSFLOW_MCP_ENABLED": "true"}).router(t, nil)
+	wantStatus(t, r, call{path: "/api/tailnets", headers: foreign}, http.StatusMisdirectedRequest)
+	wantStatus(t, r, call{path: "/", headers: foreign}, http.StatusMisdirectedRequest)
+	for _, p := range []string{"/health", "/ready", "/api/health"} {
+		wantStatus(t, r, call{path: p, headers: foreign}, http.StatusOK)
+	}
+	c := mcpCall("whoami", `{}`, "")
+	c.headers["Host"] = "rebind.example.com"
+	wantStatus(t, r, c, http.StatusMisdirectedRequest)
+
+	// Over a real loopback connection the SDK's own check would refuse
+	// this name.
+	server := httptest.NewServer(r)
+	defer server.Close()
+	c = mcpCall("whoami", `{}`, "")
+	req, _ := http.NewRequest(c.method, server.URL+c.path, strings.NewReader(c.body))
+	req.Host = "tsflow.example.ts.net"
+	for k, v := range c.headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("/mcp for a tailnet name over loopback = %d", resp.StatusCode)
+	}
+
+	r = newRouterFixture(t, map[string]string{"TSFLOW_ALLOWED_HOSTS": "rebind.example.com"}).router(t, nil)
+	wantStatus(t, r, call{path: "/api/tailnets", headers: foreign}, http.StatusOK)
+
+	env := proxiedEnv()
+	r = newRouterFixture(t, env).router(t, nil)
+	wantStatus(t, r, call{path: "/api/tailnets", user: "ada@example.com", headers: foreign}, http.StatusOK)
+	env["TSFLOW_ALLOWED_HOSTS"] = "tsflow.example.com"
+	r = newRouterFixture(t, env).router(t, nil)
+	wantStatus(t, r, call{path: "/api/tailnets", user: "ada@example.com", headers: foreign}, http.StatusMisdirectedRequest)
+	wantStatus(t, r, call{path: "/api/tailnets", user: "ada@example.com", headers: map[string]string{"Host": "tsflow.example.com"}}, http.StatusOK)
+}
+
+func TestRouterNoStoreOnIdentityAndRange(t *testing.T) {
+	r := newRouterFixture(t, nil).router(t, nil)
+	for _, p := range []string{"/api/whoami", "/api/flow-logs/range?tailnet=alpha"} {
+		w := wantStatus(t, r, call{path: p}, http.StatusOK)
+		if cc := w.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+			t.Errorf("%s Cache-Control = %q", p, cc)
+		}
 	}
 }

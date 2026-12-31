@@ -41,12 +41,14 @@ tsflow
 
 Open `http://localhost:8080`
 
+tsflow listens on this machine only. It has no sign-in of its own, so anyone who can reach it can read your devices, users, traffic and policy file. To share it, use [tsnet serve mode](#tsnet-serve-mode) with [access control](#internal-access-control), or see [Network exposure](#network-exposure).
+
 ### Run with Docker
 
 ```bash
 docker run -d \
   --name tsflow \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
   -v tsflow_data:/app/data \
   -e TAILSCALE_OAUTH_CLIENT_ID=your-client-id \
   -e TAILSCALE_OAUTH_CLIENT_SECRET=your-client-secret \
@@ -91,10 +93,26 @@ TSFlow supports OAuth (recommended) or API key authentication.
 
 **OAuth Setup:**
 1. Go to [OAuth clients](https://login.tailscale.com/admin/settings/oauth) in Tailscale Admin
-2. Create a new OAuth client with `all:read` scope
+2. Create a new OAuth client with the read scopes for the features you use, or `all:read`
 3. Set `TAILSCALE_OAUTH_CLIENT_ID` and `TAILSCALE_OAUTH_CLIENT_SECRET`
+4. If you picked individual scopes, list the same ones in `TAILSCALE_OAUTH_SCOPES`
+
+| Scope | Used for |
+|-------|----------|
+| `devices:core:read` | Device names, owners and tags |
+| `logs:network:read` | Flow logs from the API. Not needed when every tailnet reads from a bucket. |
+| `policy_file:read` | The Policy page and the rules shown for a connection (optional) |
+| `users:read` | Roles and shared users in policy matching (optional) |
+| `services:read` | Names of Tailscale Services (optional) |
+| `logs:configuration:read` | Audit logs read from the API (optional) |
+| `auth_keys` | Registering the node in tsnet mode, together with its tags |
+
+Without an optional scope, the rest of tsflow keeps working.
 
 **API Key Setup:**
+
+An API key carries every permission its owner has and expires. Prefer an OAuth client.
+
 1. Go to [API keys](https://login.tailscale.com/admin/settings/keys) in Tailscale Admin
 2. Create a new API key
 3. Set `TAILSCALE_API_KEY`
@@ -207,14 +225,22 @@ By default one entry that cannot be set up, such as one whose token file is miss
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `PORT` | Server port | `8080` |
-| `ENVIRONMENT` | `development` or `production` | `development` |
-| `ALLOWED_CORS_ORIGINS` | Comma-separated origins allowed to call the API cross-origin. Unset, production allows none and development allows only loopback origins such as `http://localhost:3000` | unset |
+| `TSFLOW_LISTEN_ADDR` | IP address to listen on. See [Network exposure](#network-exposure). | `127.0.0.1`, or `0.0.0.0` in the container image |
+| `TSFLOW_ALLOWED_HOSTS` | Comma-separated hostnames tsflow may be reached by. See [Network exposure](#network-exposure). | - |
+| `ENVIRONMENT` | `production` or `development` | `production` |
+| `ALLOWED_CORS_ORIGINS` | Comma-separated exact origins allowed to call the API cross-origin. Wildcards and patterns are refused. Unset, production allows none and development allows only loopback origins such as `http://localhost:3000` | unset |
 | `TSFLOW_TRUSTED_PROXIES` | Comma-separated proxy IPs or CIDRs allowed to set the client address with `X-Forwarded-For`. That address keys the API rate limit (100 requests a minute) and appears in request logs. Unset means the TCP peer is used, so set this when tsflow runs behind a reverse proxy or ingress. Header access mode uses `TSFLOW_ACCESS_TRUSTED_PROXIES` when this is unset. | - |
 | `TSFLOW_MCP_ENABLED` | Serve a read-only MCP endpoint at `/mcp`. Off unless set to `true` or `1`. | `false` |
 | `TSFLOW_METRICS_ADDR` | Serve Prometheus metrics at `/metrics` on this address, for example `:9090`. Off unless set. See [Prometheus metrics](#prometheus-metrics). | - |
 | `TSFLOW_METRICS_TRAFFIC` | Add traffic counters and top-20 tag, user and port breakdowns to `/metrics`. | `false` |
 | `TSFLOW_METRICS_TOP_TALKERS` | List this many top devices by bytes in `/metrics`, up to 100. | `0` |
 | `TSFLOW_LOG_LEVEL` | `debug` logs every denied request instead of one line per peer and reason a minute. | - |
+
+#### Network exposure
+
+The binary listens on `127.0.0.1`. Set `TSFLOW_LISTEN_ADDR` to another address, or to `0.0.0.0` for every interface. In header access mode with a trusted proxy outside loopback, the default is `0.0.0.0`. The container image sets `0.0.0.0` so published ports work; publish them as `127.0.0.1:8080:8080` to keep tsflow private. When tsflow is reachable from other hosts with access control off, it logs a warning at startup.
+
+With access control off, tsflow checks the `Host` header of each request, so a web page can't reach it by pointing its own DNS name at tsflow's address. It accepts `localhost`, `*.localhost`, IP addresses, single-label names such as `tsflow`, `*.ts.net` and `*.svc.cluster.local`. Add any other name, such as the one your reverse proxy serves, to `TSFLOW_ALLOWED_HOSTS`. Other names get `421`. With access control on, the check runs only when `TSFLOW_ALLOWED_HOSTS` is set. `/health`, `/ready` and `/api/health` skip it.
 
 #### tsnet Serve Mode
 
@@ -225,7 +251,6 @@ TSFlow can embed a Tailscale node and serve itself directly on your tailnet, eli
 | `TSFLOW_SERVE` | Enable tsnet serve mode | `false` |
 | `TSFLOW_HOSTNAME` | MagicDNS hostname on the tailnet | `tsflow` |
 | `TSFLOW_TAGS` | Comma-separated ACL tags (e.g. `tag:tsflow`) | - |
-| `TSFLOW_FUNNEL` | Expose via Tailscale Funnel. Refused when more than one tailnet is configured. | `false` |
 | `TSFLOW_STATE_DIR` | tsnet state persistence directory | `./data/tsnet-state` |
 | `TSFLOW_HEALTH_PORT` | Also serve `GET /health` and `GET /ready`, and nothing else, on this plain port. For Kubernetes probes, which cannot reach the tailnet. Only valid with `TSFLOW_SERVE=true`. | - |
 
@@ -245,9 +270,8 @@ When `TS_CLIENT_ID` is set, tsflow uses WIF instead of OAuth `ClientSecret` for 
 tsnet WIF registers the embedded node only. API calls and the flow-log bucket have their own opt-in modes, described in [docs/workload-identity.md](docs/workload-identity.md). `TAILSCALE_AUTH=wif` is the API mode. `TSFLOW_S3_AUTH=aws_default` is the bucket mode. Leaving both unset keeps OAuth, API key, and static S3 keys.
 
 **Requirements:**
-- OAuth credentials or workload identity federation (API keys are not supported in tsnet mode)
+- OAuth credentials with the `auth_keys` scope, or workload identity federation (API keys are not supported in tsnet mode)
 - ACL tags must be allowed for the OAuth client or federated identity to register nodes
-- For Funnel, the ACL must grant funnel access to the tag
 
 **tsnet mode serves on both port 80 (HTTP) and port 443 (HTTPS).**
 
@@ -283,6 +307,8 @@ docker run -d \
 
 TSFlow will be accessible at both `https://tsflow.<your-tailnet>.ts.net` and `http://tsflow.<your-tailnet>.ts.net`.
 
+Everyone your tailnet policy lets reach that node can see all of its data. To limit that, set `TSFLOW_ACCESS_CAPABILITY=example.com/cap/tsflow` and grant the capability in your policy file, as described next.
+
 #### Internal access control
 
 Access control is off unless you set it. With the variables below unset, every request behaves as it does today, including `GET /api/tailnets` and the data routes. Health checks stay open either way: `GET /health` and `GET /api/health`.
@@ -301,7 +327,7 @@ A denied request always logs one line with the reason, the TCP peer (`peer=`, th
 
 There are two front doors.
 
-**tsnet.** `TSFLOW_SERVE=true` with `TSFLOW_ACCESS_CAPABILITY` set. tsflow is already a node on the tailnet. Each request calls LocalAPI WhoIs on the connection's remote address and reads that peer's capability map. You can leave `TSFLOW_ACCESS_MODE` unset. Set it to `tsnet` if you want to be explicit. `TSFLOW_SERVE` must be true for that mode. Do not enable Funnel for this, because Funnel traffic has no tailnet identity and those requests are denied.
+**tsnet.** `TSFLOW_SERVE=true` with `TSFLOW_ACCESS_CAPABILITY` set. tsflow is already a node on the tailnet. Each request calls LocalAPI WhoIs on the connection's remote address and reads that peer's capability map. You can leave `TSFLOW_ACCESS_MODE` unset. Set it to `tsnet` if you want to be explicit. `TSFLOW_SERVE` must be true for that mode.
 
 Example grant in the tailnet policy file:
 
@@ -330,7 +356,7 @@ Example grant in the tailnet policy file:
 
 The empty object allows every configured tailnet. `group:ops` can see all of them. `group:eng` can see `default` and `lab`.
 
-**Reverse proxy.** Use this when Tailscale Serve, or Caddy with the Tailscale plugin, already authenticated the viewer. Set `TSFLOW_ACCESS_MODE=header` and `TSFLOW_ACCESS_TRUSTED_PROXIES` to the proxy CIDRs. Identity headers are trusted only from those CIDRs. If the proxy dials localhost over IPv6, include `::1/128` next to `127.0.0.1/32`. The same rule applies to the groups header. A client that is not in the list cannot supply `Tailscale-User-Login`, `Tailscale-User-Name`, the capability header, or the groups header. Those values are ignored, and the request is denied.
+**Reverse proxy.** Use this when Tailscale Serve, or Caddy with the Tailscale plugin, already authenticated the viewer. Set `TSFLOW_ACCESS_MODE=header` and `TSFLOW_ACCESS_TRUSTED_PROXIES` to the proxy CIDRs. Identity headers are trusted only from those CIDRs. If the proxy dials localhost over IPv6, include `::1/128` next to `127.0.0.1/32`. tsflow then listens on `::1` as well. The same rule applies to the groups header. A client that is not in the list cannot supply `Tailscale-User-Login`, `Tailscale-User-Name`, the capability header, or the groups header. Those values are ignored, and the request is denied.
 
 Tailscale Serve sends `Tailscale-User-Login` and `Tailscale-User-Name`. If your proxy sends identity under other names, set `TSFLOW_ACCESS_USER_HEADER` (login, for example `X-Tailscale-User`) and `TSFLOW_ACCESS_NAME_HEADER` (display name, for example `X-Tailscale-Name`). Point them at headers the proxy always overwrites, never at one a client can pass through. A custom header replaces the default for that field, and the default name is not read as a fallback. To also send capabilities, pass `--accept-app-caps` with the same capability name. Serve puts them in `Tailscale-App-Capabilities`. Override that name with `TSFLOW_ACCESS_CAPABILITY_HEADER` if your proxy uses another header.
 
@@ -346,7 +372,7 @@ TSFLOW_ACCESS_TRUSTED_PROXIES=127.0.0.1/32
 
 If a local tailscaled socket is reachable, header mode calls WhoIs on the `X-Forwarded-For` peer instead of trusting the identity and capability headers. The right-most forwarded address, across every `X-Forwarded-For` line, is the peer. If that entry is not an IP address the request is denied. Set `TSFLOW_ACCESS_LOCAL_WHOIS=off` to always trust headers. Set it to `require`, or set `TSFLOW_ACCESS_TAILSCALED_SOCKET`, when a missing socket should stop startup. The default is `auto`: use WhoIs when the socket answers, and headers when it does not.
 
-Some proxies forward identity and a groups header, and do not forward app capabilities. Set `TSFLOW_ACCESS_GROUPS_HEADER` to that header name. Values are comma-separated and must match the keys in the grant map exactly. Load the map from `TSFLOW_ACCESS_GROUP_GRANTS` or `TSFLOW_ACCESS_GROUP_GRANTS_FILE`, not both. The values use the same grant object as the capability. A mapped group grants access. If a request has both a capability and mapped groups, the tailnet lists are unioned.
+Some proxies forward identity and a groups header, and do not forward app capabilities. Set `TSFLOW_ACCESS_GROUPS_HEADER` to that header name. The proxy must always set or remove it. Tailscale Serve passes a client's custom headers through, so use a capability with Serve. Enable only the grant sources your proxy fills in. Values are comma-separated and must match the keys in the grant map exactly. Load the map from `TSFLOW_ACCESS_GROUP_GRANTS` or `TSFLOW_ACCESS_GROUP_GRANTS_FILE`, not both. The values use the same grant object as the capability. A mapped group grants access. If a request has both a capability and mapped groups, the tailnet lists are unioned.
 
 By default every key matches groups only. Set `TSFLOW_ACCESS_EXTENDED_GRANTS=true` to turn on the login, tag, `*` and plane grants below. A key that is a login (it contains `@` and does not start with `group:`) or a tag (`tag:bot`) then also matches the caller's own login, ignoring case. A tag key matches when your proxy sends a tagged node's tag as its login, or when WhoIs reports that tag on the node. Other keys match groups only.
 
@@ -366,7 +392,7 @@ Some proxies serve callers from more than one source, such as a partner's tailne
 {"group:eng": {"tailnets": ["default"]}, "partners": {"tailnets": ["lab"], "plane": "partner"}}
 ```
 
-Caddy, using the Tailscale plugin for identity. `tailscale_user` is the full login and `tailscale_name` is the display name. If the proxy also sends a groups header, forward that header under the name you set in `TSFLOW_ACCESS_GROUPS_HEADER`.
+Caddy, using the Tailscale plugin for identity. `tailscale_user` is the full login and `tailscale_name` is the display name. This example admits every identified caller. To admit only some, use a capability, or have the proxy set a groups header from its own data.
 
 ```caddyfile
 {
@@ -382,6 +408,8 @@ Caddy, using the Tailscale plugin for identity. `tailscale_user` is the full log
   reverse_proxy 127.0.0.1:8080 {
     header_up Tailscale-User-Login {http.auth.user.tailscale_user}
     header_up Tailscale-User-Name {http.auth.user.tailscale_name}
+    header_up -Tailscale-App-Capabilities
+    header_up -X-Tsflow-Groups
   }
 }
 ```
@@ -389,24 +417,21 @@ Caddy, using the Tailscale plugin for identity. `tailscale_user` is the full log
 ```bash
 TSFLOW_ACCESS_MODE=header
 TSFLOW_ACCESS_TRUSTED_PROXIES=127.0.0.1/32
-TSFLOW_ACCESS_GROUPS_HEADER=X-Tsflow-Groups
-TSFLOW_ACCESS_GROUP_GRANTS={"group:eng":{"tailnets":["default"]},"group:ops":{}}
+TSFLOW_ACCESS_GRANTS=identity
 ```
 
-On Kubernetes, keep the Service reachable only from the proxy, and set the trusted CIDR to that proxy range. The default manifests in `k8s/` do not enable this. `k8s/access-example.yaml` is a starting point:
+Caddy forwards headers it isn't told about. For every header tsflow reads, either set it with `header_up` or remove it with `header_up -Name`.
+
+On Kubernetes, keep the Service reachable only from the proxy, and trust only that proxy's address. The default manifests in `k8s/` do not enable this. `k8s/access-example.yaml` is a starting point, with a NetworkPolicy that admits only the proxy:
 
 ```yaml
 env:
   - name: TSFLOW_ACCESS_MODE
     value: header
+  - name: TSFLOW_ACCESS_TRUSTED_PROXIES
+    value: 100.64.0.10/32
   - name: TSFLOW_ACCESS_CAPABILITY
     value: example.com/cap/tsflow
-  - name: TSFLOW_ACCESS_TRUSTED_PROXIES
-    value: 10.0.0.0/8
-  - name: TSFLOW_ACCESS_GROUPS_HEADER
-    value: X-Tsflow-Groups
-  - name: TSFLOW_ACCESS_GROUP_GRANTS
-    value: '{"group:eng":{"tailnets":["default"]}}'
   - name: TSFLOW_ACCESS_AUTOSCOPE
     value: user
 ```
@@ -625,9 +650,20 @@ Mount a volume to persist data: `-v tsflow_data:/app/data`
 
 There's a Grafana dashboard for all of it at [`k8s/monitoring/tsflow-dashboard.json`](k8s/monitoring/tsflow-dashboard.json), with a sidecar ConfigMap and example alert rules next to it. Import steps are in [docs/metrics.md](docs/metrics.md#grafana-dashboard).
 
+### Upgrading from 1.7
+
+1.8 changes several defaults to be safer.
+
+- The binary listens on `127.0.0.1`. If other hosts reach it directly, set `TSFLOW_LISTEN_ADDR=0.0.0.0` or a specific address. The container image is unchanged.
+- With access control off, requests for a hostname outside the defaults in [Network exposure](#network-exposure) get `421`. Add your hostname to `TSFLOW_ALLOWED_HOSTS`.
+- `TSFLOW_FUNNEL=true` stops startup. Remove it.
+- `ENVIRONMENT` defaults to `production`, so loopback origins on other ports can no longer call the API cross-origin. List them in `ALLOWED_CORS_ORIGINS`, which accepts only exact origins.
+- Unknown command-line arguments are an error.
+- `docker-compose.yml` publishes on loopback only and no longer builds from source. `k8s/deployment.yaml` now runs with a restricted security context and asks for more memory.
+
 ### Upgrading from 1.6
 
-Your 1.6 config works as is. No variable was renamed or removed, no default changed, and nothing new is required. A table test in `backend/internal/config` runs every 1.6.2 config shape against the current loader to keep it that way. With no `TSFLOW_TAILNETS_FILE`, the single-tailnet variables work as before and the data is stored as tailnet `default`. MCP, access control, several tailnets and the health port stay off until you set them.
+Apart from the changes listed under [Upgrading from 1.7](#upgrading-from-17), your 1.6 config works as is. A table test in `backend/internal/config` runs every 1.6.2 config shape against the current loader. With no `TSFLOW_TAILNETS_FILE`, the single-tailnet variables work as before and the data is stored as tailnet `default`. MCP, access control, several tailnets and the health port stay off until you set them.
 
 On first start tsflow migrates the database. It writes a backup first (see below), tags your existing rows as tailnet `default`, and builds the hourly rollups. Old data stays visible and S3 objects that were already imported aren't read again.
 
@@ -680,7 +716,7 @@ make dev-backend
 make dev-frontend
 ```
 
-Frontend runs on `http://localhost:5173` and proxies `/api` to backend on `:8080`.
+Put your settings in `.env` at the repository root. The frontend runs on `http://localhost:3000` and proxies `/api` to backend on `:8080`.
 
 ### Production Build
 
@@ -700,7 +736,7 @@ services:
   tsflow:
     image: ghcr.io/rajsinghtech/tsflow:latest
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       - TAILSCALE_OAUTH_CLIENT_ID=${TAILSCALE_OAUTH_CLIENT_ID}
       - TAILSCALE_OAUTH_CLIENT_SECRET=${TAILSCALE_OAUTH_CLIENT_SECRET}
@@ -714,17 +750,28 @@ volumes:
 
 ### Kubernetes
 
+For a new install, remove `httproute.yaml` and `secret.yaml` from `k8s/kustomization.yaml`, raise the 1Gi claim in `k8s/pvc.yaml` (10Gi is a reasonable start), and create the Secret yourself:
+
+```bash
+kubectl create secret generic tsflow \
+  --from-literal=TAILSCALE_OAUTH_CLIENT_ID=your-client-id \
+  --from-literal=TAILSCALE_OAUTH_CLIENT_SECRET=your-client-secret
+kubectl apply -k k8s
+kubectl port-forward svc/tsflow 8080:80
+```
+
+Open `http://localhost:8080`. The manifests run tsflow as a non-root user with a read-only root filesystem and a 2Gi memory limit. Raise the limit for a busy tailnet.
+
+Any pod in the cluster can reach the Service. Before exposing it further, turn on access control as in `k8s/access-example.yaml`, or publish it only on your tailnet, for example with the Tailscale Kubernetes operator.
+
+`k8s/kustomization.yaml` still lists `httproute.yaml` and `secret.yaml` so that existing installs keep them. To use the template, export the variables it references and expand it with `envsubst` (from gettext):
+
 ```bash
 cd k8s
-# Requires envsubst (provided by gettext). Export the variables referenced by
-# secret.yaml, then expand the template before applying the rendered manifests.
 kubectl kustomize . | envsubst | kubectl apply -f -
 ```
 
-Alternatively, replace the `${...}` placeholders in `k8s/secret.yaml` with
-your credentials and run `kubectl apply -k k8s` directly. Do not apply the
-template unchanged: Kubernetes does not expand shell-style environment
-variables in manifests.
+Do not apply the template unchanged: Kubernetes does not expand shell-style environment variables in manifests.
 
 ## Changelog
 

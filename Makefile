@@ -20,7 +20,7 @@ install:
 
 # Development: run backend without embedded frontend
 dev-backend:
-	cd backend && go build -tags exclude_frontend -o tsflow . && ./tsflow
+	cd backend && go build -tags exclude_frontend -o tsflow . && ENVIRONMENT=${ENVIRONMENT:-development} ./tsflow
 
 # Development: run frontend with Vite (proxies /api to backend)
 dev-frontend:
@@ -29,7 +29,7 @@ dev-frontend:
 # Development: run both (requires two terminals, or use this with &)
 dev:
 	@echo "Starting backend..."
-	@cd backend && go build -tags exclude_frontend -o tsflow . && ./tsflow &
+	@cd backend && go build -tags exclude_frontend -o tsflow . && ENVIRONMENT=${ENVIRONMENT:-development} ./tsflow &
 	@sleep 2
 	@echo "Starting frontend dev server..."
 	@cd frontend && npm run dev

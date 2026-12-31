@@ -28,8 +28,13 @@ type Config struct {
 	TailscaleWIFIDToken     string
 	TailscaleWIFIDTokenFile string
 	Port                    string
-	Environment             string
-	AllowedCORSOrigins      []string
+	// ListenAddr is TSFLOW_LISTEN_ADDR. Empty picks a default in ListenHost.
+	ListenAddr string
+	// AllowedHostsRaw is TSFLOW_ALLOWED_HOSTS; AllowedHosts is parsed.
+	AllowedHostsRaw    string
+	AllowedHosts       []string
+	Environment        string
+	AllowedCORSOrigins []string
 	// TrustedProxies lists the proxies (IPs or CIDRs, comma separated)
 	// allowed to set the client address with X-Forwarded-For.
 	TrustedProxies string
@@ -37,6 +42,7 @@ type Config struct {
 	TsnetServe    bool
 	TsnetHostname string
 	TsnetTags     []string
+	// TsnetFunnel is read only so Validate can refuse it.
 	TsnetFunnel   bool
 	TsnetStateDir string
 	// TsnetHealthPort serves /health on a plain listener next to tsnet,
@@ -118,7 +124,9 @@ func Load() *Config {
 		TailscaleWIFIDToken:        strings.TrimSpace(getEnvWithFallback("TAILSCALE_WIF_ID_TOKEN")),
 		TailscaleWIFIDTokenFile:    strings.TrimSpace(getEnvWithFallback("TAILSCALE_WIF_ID_TOKEN_FILE")),
 		Port:                       getEnvWithDefault("PORT", "8080"),
-		Environment:                getEnvWithDefault("ENVIRONMENT", "development"),
+		ListenAddr:                 strings.TrimSpace(os.Getenv("TSFLOW_LISTEN_ADDR")),
+		AllowedHostsRaw:            strings.TrimSpace(os.Getenv("TSFLOW_ALLOWED_HOSTS")),
+		Environment:                strings.ToLower(strings.TrimSpace(getEnvWithDefault("ENVIRONMENT", "production"))),
 		AllowedCORSOrigins:         parseCORSOrigins(getEnvWithFallback("ALLOWED_CORS_ORIGINS")),
 		TrustedProxies:             strings.TrimSpace(os.Getenv("TSFLOW_TRUSTED_PROXIES")),
 		TsnetServe:                 parseBool(os.Getenv("TSFLOW_SERVE"), false),
@@ -239,12 +247,11 @@ func (c *Config) Validate() error {
 	if _, err := LoadIsolateTailnetFailures(); err != nil {
 		return err
 	}
-	tailnets, err := c.ResolveTailnets()
-	if err != nil {
+	if _, err := c.ResolveTailnets(); err != nil {
 		return err
 	}
-	if c.TsnetFunnel && len(tailnets) > 1 {
-		return errors.New("TSFLOW_FUNNEL cannot be enabled when more than one tailnet is configured")
+	if c.TsnetFunnel {
+		return errors.New("TSFLOW_FUNNEL is no longer supported: tsflow has no sign-in for callers from the public internet. Unset it and reach tsflow over your tailnet")
 	}
 
 	if err := c.prepareAccess(); err != nil {
@@ -262,6 +269,10 @@ func (c *Config) Validate() error {
 		if err != nil || hp < 1 || hp > 65535 {
 			return errors.New("TSFLOW_HEALTH_PORT must be a number between 1 and 65535")
 		}
+	}
+
+	if err := c.validateListen(); err != nil {
+		return err
 	}
 
 	if err := c.validateMetrics(); err != nil {
@@ -551,7 +562,7 @@ func (c *Config) ClientIPTrustedProxies() ([]string, error) {
 
 func parseCORSOrigins(originsStr string) []string {
 	if originsStr == "" {
-		return nil // Allow all origins when not specified
+		return nil
 	}
 	var origins []string
 	for _, origin := range strings.Split(originsStr, ",") {

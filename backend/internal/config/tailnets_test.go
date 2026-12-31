@@ -175,7 +175,7 @@ func TestValidateRejectsEnvAndFileTogether(t *testing.T) {
 	}
 }
 
-func TestValidateRejectsFunnelForMultipleTailnets(t *testing.T) {
+func TestValidateRejectsFunnel(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tailnets.yaml")
 	body := "tailnets:\n- {id: a, tailnet: a.example, api_key_env: FUNNEL_KEY_A}\n- {id: b, tailnet: b.example, api_key_env: FUNNEL_KEY_B}\n"
@@ -207,7 +207,7 @@ func TestValidateRejectsFunnelForMultipleTailnets(t *testing.T) {
 	single.TsnetServe = true
 	single.TailscaleOAuthClientID = "id"
 	single.TailscaleOAuthClientSecret = "secret"
-	if err := single.Validate(); err != nil {
-		t.Fatalf("single tailnet funnel should stay valid: %v", err)
+	if err := single.Validate(); err == nil || !strings.Contains(err.Error(), "TSFLOW_FUNNEL") {
+		t.Fatalf("single tailnet funnel: Validate() = %v", err)
 	}
 }
