@@ -65,19 +65,3 @@ changelog:
     exclude:
       - "^docs:"
       - "^test:"
-
-brews:
-  - name: tsflow
-    ids:
-      - tsflow
-    repository:
-      owner: rajsinghtech
-      name: homebrew-tap
-      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
-    directory: Formula
-    commit_author:
-      name: Raj Singh
-      email: rajsinghcpre@gmail.com
-    homepage: "https://github.com/rajsinghtech/tsflow"
-    description: "Tailscale network flow visualizer - monitor traffic between nodes in your tailnet"
-    license: "MIT"
