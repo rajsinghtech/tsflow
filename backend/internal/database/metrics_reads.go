@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -40,4 +41,13 @@ func (s *SQLiteStore) DiskBytes() int64 {
 		}
 	}
 	return total
+}
+
+// DiskSpace is the space available to tsflow and the total size of the
+// filesystem holding the database. ok is false when it cannot be read.
+func (s *SQLiteStore) DiskSpace() (free, total int64, ok bool) {
+	if s.dbPath == "" || s.dbPath == ":memory:" {
+		return 0, 0, false
+	}
+	return diskSpace(filepath.Dir(s.dbPath))
 }

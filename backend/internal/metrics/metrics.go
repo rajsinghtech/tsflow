@@ -29,6 +29,9 @@ type Store interface {
 	GetPollStateTime(ctx context.Context, tailnetID string) (time.Time, error)
 	NewestPairBucket(ctx context.Context, tailnetID string) (time.Time, bool, error)
 	DiskBytes() int64
+	// DiskSpace is the free and total bytes of the filesystem holding the
+	// database. ok is false when unknown.
+	DiskSpace() (free, total int64, ok bool)
 }
 
 // Options configures New.
