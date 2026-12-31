@@ -613,7 +613,7 @@ Things to ask once it's connected: "what were the top talkers in the last 2h?", 
 - Whatever a tool returns (hostnames, owner logins, tags, traffic volumes) goes to the model your client uses. Device names and tags come from your tailnet, so treat them as untrusted text.
 - The health port used with `TSFLOW_SERVE` does not expose `/mcp`.
 
-Raw flow-log endpoints are deprecated because raw events are not retained: use `/api/flow-logs/aggregated` for historical traffic. The legacy `/api/flow-logs` and `/api/devices/:deviceId/flows` routes return `410 Gone` with the replacement endpoint.
+Raw flow-log endpoints are deprecated because raw events are not retained: use `/api/flow-logs/aggregated` for historical traffic. Add `trafficTypes` to limit it to some types, or `graph=auto` to get a grouped graph for large tailnets (see [docs/large-graphs.md](docs/large-graphs.md#grouping-on-the-server)). The legacy `/api/flow-logs` and `/api/devices/:deviceId/flows` routes return `410 Gone` with the replacement endpoint.
 
 Mount a volume to persist data: `-v tsflow_data:/app/data`
 

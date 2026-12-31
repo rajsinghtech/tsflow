@@ -75,6 +75,7 @@ type Handlers struct {
 	auditGate        AuditGate
 	startTime        time.Time
 	version          string
+	graphs           graphCache
 }
 
 func NewHandlers(tailscaleService *services.TailscaleService, store database.Store, poller *services.Poller, version string) *Handlers {
