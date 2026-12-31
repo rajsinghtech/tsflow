@@ -2,7 +2,7 @@
 
 Every variable tsflow reads, with its default. `backend/internal/config/envdoc_test.go` scans the Go source for environment reads and fails when one is missing here, so this list stays in sync with the code.
 
-Nothing here is required beyond credentials: an API key or an OAuth client for the API backend, or bucket settings for S3 and GCS. Everything new in 1.7 is off or keeps the old behavior until you set it.
+Nothing here is required beyond credentials: an API key or an OAuth client for the API backend, or bucket settings for S3 and GCS. Some defaults changed in 1.8; see [Upgrading from 1.7](../README.md#upgrading-from-17).
 
 Any variable read through the config helpers also accepts a `VITE_` prefix, for example `VITE_TAILSCALE_API_KEY`. The unprefixed name wins when both are set. This is a leftover from the old frontend build and still works.
 
@@ -13,7 +13,7 @@ Any variable read through the config helpers also accepts a `VITE_` prefix, for 
 | `TAILSCALE_API_KEY` | - | API key. Use this or an OAuth client. |
 | `TAILSCALE_OAUTH_CLIENT_ID` | - | OAuth client id. Needs the secret too. |
 | `TAILSCALE_OAUTH_CLIENT_SECRET` | - | OAuth client secret. Wins over an API key when both are set. |
-| `TAILSCALE_OAUTH_SCOPES` | `all:read` | Comma-separated. |
+| `TAILSCALE_OAUTH_SCOPES` | `all:read` | Comma-separated. See [scopes](../README.md#authentication) for a narrower set. |
 | `TAILSCALE_AUTH` | - | `oauth`, `api_key`, or `wif`. Unset picks from the credentials that are set, as before. |
 | `TAILSCALE_WIF_CLIENT_ID` | - | Federated client id for API calls. Needs `TAILSCALE_AUTH=wif`. |
 | `TAILSCALE_WIF_ID_TOKEN` | - | OIDC token. Set one token source only. |
@@ -29,8 +29,10 @@ Any variable read through the config helpers also accepts a `VITE_` prefix, for 
 | Variable | Default | Notes |
 |----------|---------|-------|
 | `PORT` | `8080` | |
-| `ENVIRONMENT` | `development` | `development` or `production`. |
-| `ALLOWED_CORS_ORIGINS` | - | Comma-separated. Unset, production allows none and development allows loopback origins only. |
+| `TSFLOW_LISTEN_ADDR` | `127.0.0.1` | IP address to listen on. `0.0.0.0` listens on every interface. The default is `0.0.0.0` in the container image and in header access mode with a trusted proxy outside loopback. |
+| `TSFLOW_ALLOWED_HOSTS` | - | Comma-separated hostnames tsflow may be reached by. With access control off, tsflow answers only `localhost`, `*.localhost`, IP addresses, single-label names, `*.ts.net`, `*.svc.cluster.local` and these names, and returns 421 otherwise. With access control on, the check runs only when this is set. Health checks are exempt. |
+| `ENVIRONMENT` | `production` | `production` or `development`. |
+| `ALLOWED_CORS_ORIGINS` | - | Comma-separated exact origins. Wildcards and patterns are refused. Unset, production allows none and development allows loopback origins only. |
 | `TSFLOW_TRUSTED_PROXIES` | - | Proxy IPs or CIDRs allowed to set the client address with `X-Forwarded-For`. That address keys the rate limit (100 requests a minute) and shows in request logs. Unset means the TCP peer. |
 | `TSFLOW_MCP_ENABLED` | `false` | Serve a read-only MCP endpoint at `/mcp`. |
 | `TSFLOW_METRICS_ADDR` | - | Serve Prometheus metrics at `/metrics` on this address, for example `:9090`. Its own plain listener, never behind access control. Set it to `PORT` to share the UI listener. See [Metrics](metrics.md). |
@@ -46,7 +48,7 @@ Any variable read through the config helpers also accepts a `VITE_` prefix, for 
 | `TSFLOW_SERVE` | `false` | Run as a node on the tailnet. Needs OAuth or workload identity, not an API key. |
 | `TSFLOW_HOSTNAME` | `tsflow` | |
 | `TSFLOW_TAGS` | - | Comma-separated, for example `tag:tsflow`. |
-| `TSFLOW_FUNNEL` | `false` | Refused with more than one tailnet. |
+| `TSFLOW_FUNNEL` | - | No longer supported. `true` stops startup. |
 | `TSFLOW_STATE_DIR` | `./data/tsnet-state` | |
 | `TSFLOW_HEALTH_PORT` | - | Plain port serving only `/health` and `/ready`, for probes. Only with `TSFLOW_SERVE=true`. |
 | `TS_CLIENT_ID` | - | Federated client id for the tsnet node. |

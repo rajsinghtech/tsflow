@@ -1,3 +1,6 @@
+# For a new install, remove httproute.yaml unless the gateway is private,
+# and create the Secret yourself instead of applying secret.yaml. Both stay
+# listed so that syncing an existing install does not prune them.
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

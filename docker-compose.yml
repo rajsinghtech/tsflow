@@ -1,23 +1,24 @@
 services:
   tsflow:
-    build: .
     image: ghcr.io/rajsinghtech/tsflow:latest
+    # To build from this checkout instead: docker compose build
+    # after uncommenting the next line.
+    # build: .
     container_name: tsflow
     ports:
-      - "8080:8080"
+      # Reachable from this machine only. tsflow has no sign-in by default.
+      - "127.0.0.1:8080:8080"
     environment:
-      - TAILSCALE_OAUTH_CLIENT_ID=${TAILSCALE_OAUTH_CLIENT_ID}
-      - TAILSCALE_OAUTH_CLIENT_SECRET=${TAILSCALE_OAUTH_CLIENT_SECRET}
-      - TAILSCALE_OAUTH_SCOPES=${TAILSCALE_OAUTH_SCOPES}
-      - TAILSCALE_API_KEY=${TAILSCALE_API_KEY}
-      - TAILSCALE_TAILNET=${TAILSCALE_TAILNET}
-      - TAILSCALE_API_URL=${TAILSCALE_API_URL}
       - PORT=8080
       - ENVIRONMENT=production
     env_file:
       - .env
     volumes:
       - tsflow_data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     restart: unless-stopped
 
 volumes:

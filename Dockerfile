@@ -53,6 +53,9 @@ VOLUME /app/data
 
 ENV ENVIRONMENT=production
 ENV PORT=8080
+# Inside a container the listener must accept traffic from outside it.
+# Publish the port on 127.0.0.1 to keep tsflow private.
+ENV TSFLOW_LISTEN_ADDR=0.0.0.0
 
 EXPOSE 8080
 

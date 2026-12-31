@@ -6,6 +6,8 @@ spec:
   replicas: 1
   strategy:
     type: Recreate  # Required for SQLite (single writer)
+  # Loading a large database can take longer than the default 10 minutes.
+  progressDeadlineSeconds: 1200
   selector:
     matchLabels:
       app: tsflow
@@ -14,10 +16,25 @@ spec:
       labels:
         app: tsflow
     spec:
+      # tsflow never calls the Kubernetes API. Projected tokens for workload
+      # identity and the EKS IRSA webhook work without this token.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: tsflow
           image: ghcr.io/rajsinghtech/tsflow:v1.7.1
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           ports:
             - name: http
               containerPort: 8080
@@ -27,9 +44,15 @@ spec:
               value: "production"
             - name: PORT
               value: "8080"
+            # Reachable inside the pod network, for the Service and probes.
+            - name: TSFLOW_LISTEN_ADDR
+              value: "0.0.0.0"
             # Read-only MCP at /mcp. Leave false until a client should query flow data.
             - name: TSFLOW_MCP_ENABLED
               value: "false"
+            # Hostnames other than localhost, IPs, *.ts.net and cluster names.
+            # - name: TSFLOW_ALLOWED_HOSTS
+            #   value: tsflow.example.com
             - name: TAILSCALE_TAILNET
               valueFrom:
                 secretKeyRef:
@@ -123,10 +146,12 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /app/data
+            - name: tmp
+              mountPath: /tmp
           livenessProbe:
             httpGet:
               path: /health
-              port: 8080
+              port: http
             initialDelaySeconds: 10
             periodSeconds: 30
           # /health answers 200 while the database loads; /ready answers 503
@@ -135,17 +160,21 @@ spec:
           readinessProbe:
             httpGet:
               path: /ready
-              port: 8080
+              port: http
             initialDelaySeconds: 5
             periodSeconds: 10
+          # Sized for a small tailnet. Busy tailnets need more memory.
           resources:
             requests:
-              memory: "128Mi"
+              memory: "512Mi"
               cpu: "100m"
             limits:
-              memory: "512Mi"
+              memory: "2Gi"
               cpu: "1000m"
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: tsflow-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi

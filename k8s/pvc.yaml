@@ -1,3 +1,5 @@
+# Raise this for new installs, for example to 10Gi. It stays at 1Gi here
+# because many storage classes cannot resize an existing claim.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

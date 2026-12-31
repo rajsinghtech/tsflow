@@ -28,11 +28,14 @@ var (
 )
 
 func main() {
-	if len(os.Args) > 1 && (os.Args[1] == "--help" || os.Args[1] == "-h") {
-		fmt.Println("TSFlow - Tailscale network flow visualizer")
-		fmt.Println("Usage: tsflow [--help]")
-		fmt.Println("Configuration is supplied through environment variables; see the README for details.")
-		return
+	if len(os.Args) > 1 {
+		if os.Args[1] == "--help" || os.Args[1] == "-h" {
+			printUsage(os.Stdout)
+			return
+		}
+		fmt.Fprintf(os.Stderr, "tsflow: unknown argument %q\n\n", os.Args[1])
+		printUsage(os.Stderr)
+		os.Exit(2)
 	}
 
 	// Configure logging to stdout for container visibility
@@ -61,7 +64,7 @@ func main() {
 	gate := newStartupGate(Version)
 	mainHandler := newHandoff(gate)
 	var metricsHandler, healthHandler *handoff
-	var metricsSrv, healthSrv, httpSrv, tlsSrv *http.Server
+	var metricsSrv, healthSrv, httpSrv, tlsSrv, extraSrv *http.Server
 	var tsnetSrv *tsnetserve.Server
 	if cfg.MetricsEnabled() && !cfg.MetricsSharesMainPort() {
 		metricsHandler = newHandoff(gate)
@@ -121,13 +124,26 @@ func main() {
 			}
 		}()
 	} else {
-		httpSrv = newHTTPServer("0.0.0.0:"+port, mainHandler)
+		httpSrv = newHTTPServer(cfg.ListenAddress(port), mainHandler)
 		go func() {
 			if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				log.Fatalf("FATAL Failed to start server: %v", err)
 			}
 		}()
-		log.Printf("Listening on port %s; /ready answers 503 until the database is loaded", port)
+		log.Printf("Listening on %s; /ready answers 503 until the database is loaded", httpSrv.Addr)
+		if extra := cfg.ExtraListenAddress(port); extra != "" {
+			extraSrv = newHTTPServer(extra, mainHandler)
+			go func() {
+				// IPv6 may be off on this host; the IPv4 listener still serves.
+				if err := extraSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+					log.Printf("Warning: cannot listen on %s: %v", extra, err)
+				}
+			}()
+			log.Printf("Also listening on %s for the trusted IPv6 proxy", extra)
+		}
+	}
+	if warning := cfg.ExposureWarning(); warning != "" {
+		log.Printf("Warning: %s", warning)
 	}
 
 	// Initialize SQLite database
@@ -340,9 +356,6 @@ func main() {
 		if cfg.Access.Autoscope != config.AccessAutoscopeOff {
 			log.Printf("Access control: autoscope=%s", cfg.Access.Autoscope)
 		}
-		if cfg.TsnetFunnel {
-			log.Printf("Access control: funnel has no tailnet identity, so those requests are denied")
-		}
 	}
 
 	if cfg.TsnetServe {
@@ -356,9 +369,8 @@ func main() {
 		} else {
 			log.Printf("tsnet auth: OAuth client secret")
 		}
-		log.Printf("Funnel: %v", cfg.TsnetFunnel)
 	} else {
-		log.Printf("Server ready at http://0.0.0.0:%s", port)
+		log.Printf("Server ready at http://%s", httpSrv.Addr)
 	}
 	// Hand the listeners their real routers. From here /health reports
 	// healthy and /ready answers 200.
@@ -381,6 +393,9 @@ func main() {
 	}
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("Error shutting down HTTP server: %v", err)
+	}
+	if extraSrv != nil {
+		extraSrv.Shutdown(shutdownCtx)
 	}
 	if healthSrv != nil {
 		healthSrv.Shutdown(shutdownCtx)

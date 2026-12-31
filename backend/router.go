@@ -76,6 +76,8 @@ func newRouter(cfg *config.Config, handlerService *handlers.Handlers, requestWho
 
 	router.HandleMethodNotAllowed = true
 
+	router.Use(middleware.CheckHost(cfg.ChecksHost(), cfg.AllowedHosts))
+
 	// Add gzip compression middleware. /mcp is left uncompressed so
 	// streamable HTTP responses are not wrapped.
 	router.Use(gzip.Gzip(gzip.DefaultCompression, gzip.WithExcludedPaths([]string{"/mcp"})))
@@ -96,7 +98,8 @@ func newRouter(cfg *config.Config, handlerService *handlers.Handlers, requestWho
 		if cfg.Access.Enabled {
 			api.Use(access.Middleware(cfg.Access, requestWhoIs))
 		}
-		api.GET("/whoami", handlerService.WhoAmI)
+		noCache := middleware.CacheMiddleware(middleware.NoCacheConfig())
+		api.GET("/whoami", noCache, handlerService.WhoAmI)
 		// Existing endpoints (live API queries) - short cache
 		liveCache := middleware.CacheMiddleware(middleware.ShortCacheConfig())
 		api.GET("/devices", liveCache, handlerService.GetDevices)
@@ -110,7 +113,7 @@ func newRouter(cfg *config.Config, handlerService *handlers.Handlers, requestWho
 		histCache := handlerService.SkipCacheWhileUnfilled(middleware.CacheMiddleware(middleware.LongCacheConfig()), false)
 		api.GET("/flow-logs", handlerService.GetStoredFlowLogs)
 		api.GET("/flow-logs/aggregated", histCache, handlerService.GetAggregatedFlowLogs)
-		api.GET("/flow-logs/range", handlerService.GetDataRange)
+		api.GET("/flow-logs/range", noCache, handlerService.GetDataRange)
 		api.GET("/bandwidth", histCache, handlerService.GetBandwidthAggregated)
 
 		// Stats endpoints - longer cache for aggregated analytics
@@ -136,7 +139,6 @@ func newRouter(cfg *config.Config, handlerService *handlers.Handlers, requestWho
 		api.GET("/users", liveCache, handlerService.GetUsers)
 
 		// Status endpoints - no cache
-		noCache := middleware.CacheMiddleware(middleware.NoCacheConfig())
 		api.GET("/tailnets", noCache, handlerService.ListTailnets)
 		api.GET("/poller/status", noCache, handlerService.GetPollerStatus)
 		api.POST("/poller/trigger", handlerService.TriggerPoll)
@@ -172,6 +174,8 @@ func newRouter(cfg *config.Config, handlerService *handlers.Handlers, requestWho
 		// each other.
 		RateLimit:    middleware.RateLimitMiddleware(middleware.DefaultRateLimitConfig()),
 		ToolObserver: mcpToolObserver,
+		// CheckHost above, or access control, already covers /mcp.
+		HostChecked: true,
 	})
 
 	// Metrics normally get their own listener. Pointing TSFLOW_METRICS_ADDR

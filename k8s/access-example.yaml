@@ -1,13 +1,16 @@
 # Example only. This file is not part of kustomization.yaml.
 # Use it when tsflow sits behind a proxy that already authenticated
 # the viewer with Tailscale. Health checks stay open. Data routes
-# require a grant. Replace the CIDR with the proxy range.
+# require a grant. Copy the access settings into deployment.yaml, replace
+# the address with the proxy's own, and apply the NetworkPolicy below.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: tsflow
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: tsflow
@@ -29,14 +32,16 @@ spec:
               value: "8080"
             - name: TSFLOW_ACCESS_MODE
               value: header
+            # The proxy's own address. Trusting a whole pod range lets any
+            # pod in it claim any identity. Where the proxy's address
+            # changes, trust the narrowest range that covers it.
+            - name: TSFLOW_ACCESS_TRUSTED_PROXIES
+              value: 100.64.0.10/32
+            # Enable only the grant source your proxy fills in. For groups,
+            # replace this with TSFLOW_ACCESS_GROUPS_HEADER and
+            # TSFLOW_ACCESS_GROUP_GRANTS.
             - name: TSFLOW_ACCESS_CAPABILITY
               value: example.com/cap/tsflow
-            - name: TSFLOW_ACCESS_TRUSTED_PROXIES
-              value: 10.0.0.0/8
-            - name: TSFLOW_ACCESS_GROUPS_HEADER
-              value: X-Tsflow-Groups
-            - name: TSFLOW_ACCESS_GROUP_GRANTS
-              value: '{"group:eng":{"tailnets":["default"]},"group:ops":{}}'
             - name: TSFLOW_ACCESS_AUTOSCOPE
               value: user
             # Same access middleware as the UI. Off until set to "true".
@@ -46,3 +51,24 @@ spec:
             httpGet:
               path: /ready
               port: http
+---
+# Admit only the authenticating proxy. Needs a network plugin that enforces
+# NetworkPolicy. Some plugins also need a rule for kubelet probes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tsflow
+spec:
+  podSelector:
+    matchLabels:
+      app: tsflow
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: tsflow-proxy
+      ports:
+        - protocol: TCP
+          port: 8080

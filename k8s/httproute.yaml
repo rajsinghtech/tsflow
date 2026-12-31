@@ -1,3 +1,6 @@
+# Anyone who can reach this route can read all of tsflow's data. Attach it
+# only to a private gateway, or turn on access control first. With access
+# control off, also set TSFLOW_ALLOWED_HOSTS to this hostname.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:

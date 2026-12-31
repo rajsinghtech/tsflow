@@ -39,6 +39,11 @@ type Options struct {
 	// ToolObserver, when set, gets each tools/call with its duration and
 	// whether it failed. A name no tool answered to is reported as unknown.
 	ToolObserver func(tool string, d time.Duration, failed bool)
+	// HostChecked says the router in front of /mcp already guards against
+	// DNS rebinding, with its own Host check or by authenticating callers.
+	// The SDK's localhost Host check is then off, so a proxy on the same
+	// host can forward its public Host header.
+	HostChecked bool
 }
 
 // Viewer is the identity the access middleware attached to one HTTP request.
@@ -98,6 +103,10 @@ type Service struct {
 // New builds the streamable HTTP handler. Each request gets the viewer
 // stored on its context, so a session cannot keep another caller's grants.
 func New(h *handlers.Handlers, version string) *Service {
+	return newService(h, version, false)
+}
+
+func newService(h *handlers.Handlers, version string, hostChecked bool) *Service {
 	if version == "" {
 		version = "dev"
 	}
@@ -113,7 +122,7 @@ func New(h *handlers.Handlers, version string) *Service {
 			server.AddReceivingMiddleware(s.accessLog(rec, v))
 		}
 		return server
-	}, &mcp.StreamableHTTPOptions{Stateless: true})
+	}, &mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: hostChecked})
 	return s
 }
 
@@ -164,7 +173,7 @@ func Mount(router *gin.Engine, opts Options) {
 	if router == nil || !opts.Enabled {
 		return
 	}
-	svc := New(opts.Handlers, opts.Version)
+	svc := newService(opts.Handlers, opts.Version, opts.HostChecked)
 	svc.observe = opts.ToolObserver
 	handle := func(c *gin.Context) {
 		markReached(c)
