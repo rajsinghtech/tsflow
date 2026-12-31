@@ -74,6 +74,8 @@ type AuditPoller struct {
 	failures map[string]int
 	cancel   context.CancelFunc
 	done     chan struct{}
+
+	pollErrors int64
 }
 
 func newAuditPoller(tailnetID string, src config.AuditSource, store *audit.Store, cfg config.Audit) *AuditPoller {
@@ -173,6 +175,7 @@ func (p *AuditPoller) PollOnce(ctx context.Context) error {
 	p.status.EventsIngested += int64(events)
 	p.status.ObjectsIngested += int64(objects)
 	if err != nil {
+		p.pollErrors++
 		p.status.LastError = err.Error()
 		p.status.LastErrorTime = p.now()
 		return err

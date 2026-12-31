@@ -283,6 +283,9 @@ func main() {
 		log.Fatalf("Configuration error: %v", err)
 	}
 	auditMgr := startAudit(ctx, pollerCtx, auditCfg, tailnets, registry)
+	if promMetrics != nil && auditCfg.Enabled {
+		promMetrics.InstrumentAudit(auditMgr, auditCfg.DBPath)
+	}
 	handlerService.UseAudit(auditMgr, handlers.NewAuditGate(auditMgr != nil, auditCfg.Viewers))
 
 	// Configure Gin logging

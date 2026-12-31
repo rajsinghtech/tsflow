@@ -23,6 +23,8 @@ spec:
         - alert: TsflowFlowLogsStale
           # The newest minute normally trails now by TSFLOW_POLL_DELAY plus
           # the poll interval, about 7 to 12 minutes with the defaults.
+          # It stays fresh while an older backlog replays; see
+          # TsflowIngestBacklog for that.
           expr: time() - tsflow_flow_newest_timestamp_seconds > 1800
           for: 10m
           labels:
@@ -42,6 +44,51 @@ spec:
             severity: warning
           annotations:
             summary: tsflow polls for {{ $labels.tailnet }} keep failing
+        - alert: TsflowIngestBacklog
+          # A first backfill of several hours can trip this too. Raise the
+          # threshold or the duration if that is expected.
+          expr: tsflow_poller_backlog_age_seconds > 3600
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: tsflow is still missing flow logs for {{ $labels.tailnet }} from over an hour ago
+        - alert: TsflowAuditDown
+          expr: tsflow_audit_up == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: tsflow audit logs are enabled but failed to start
+        - alert: TsflowAuditPollerDown
+          expr: tsflow_audit_poller_up == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: tsflow audit poller for {{ $labels.tailnet }} is not running
+        - alert: TsflowAuditNoSuccessfulPoll
+          # Also fires when no audit poll has succeeded since start.
+          expr: time() - tsflow_audit_poller_last_success_timestamp_seconds > 1800
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: tsflow hasn't polled audit logs for {{ $labels.tailnet }} successfully in 30 minutes
+        - alert: TsflowDiskFilling
+          expr: tsflow_db_disk_free_bytes / tsflow_db_disk_size_bytes < 0.15
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Less than 15% free on the disk holding tsflow's database
+        - alert: TsflowDiskFullSoon
+          expr: predict_linear(tsflow_db_disk_free_bytes[6h], 24 * 3600) < 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: The disk holding tsflow's database will be full within a day at the current rate
         - alert: TsflowHTTP5xx
           expr: |
             sum by (job, instance) (rate(tsflow_http_request_duration_seconds_count{code=~"5.."}[10m]))

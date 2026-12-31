@@ -30,3 +30,5 @@ func (a sqliteStore) NewestPairBucket(ctx context.Context, tailnetID string) (ti
 }
 
 func (a sqliteStore) DiskBytes() int64 { return a.s.DiskBytes() }
+
+func (a sqliteStore) DiskSpace() (int64, int64, bool) { return a.s.DiskSpace() }
