@@ -187,3 +187,45 @@ func TestIsolatedTailnetKeepsRetention(t *testing.T) {
 	seed(now.Add(-30 * time.Hour))
 	waitForSetup(t, "periodic cleanup", func() bool { return stored() == 1 })
 }
+
+func TestIsolatedTailnetWithUnknownSettingsIsLeftAlone(t *testing.T) {
+	defer func(d time.Duration) { setupRetryInterval = d }(setupRetryInterval)
+	setupRetryInterval = 5 * time.Millisecond
+	ctx := context.Background()
+	store := newRegistryStore(t)
+	old := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Minute)
+	if err := store.UpsertNodePairAggregates(ctx, "lab", []database.NodePairAggregate{{
+		Bucket: old.Unix(), SrcNodeID: "a", DstNodeID: "b", TrafficType: "virtual", TxBytes: 1, FlowCount: 1,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	var retried atomic.Bool
+	broken := config.TailnetSpec{ID: "lab", Name: "lab.example", APIURL: "http://127.0.0.1:1", SetupError: &config.TailnetSetupError{
+		Err: errors.New("bad setting"), SettingsUnknown: true,
+		Retry: func() (config.TailnetSpec, error) {
+			retried.Store(true)
+			return config.TailnetSpec{ID: "lab", Name: "lab.example", APIURL: "http://127.0.0.1:1", APIKey: "k"}, nil
+		},
+	}}
+	base := isolationPollerConfig()
+	base.Retention = time.Hour
+	base.CleanupInterval = 5 * time.Millisecond
+	reg, err := NewIsolatingRegistry(ctx, []config.TailnetSpec{
+		{ID: "good", Name: "good.example", APIURL: "http://127.0.0.1:1", APIKey: "k"}, broken,
+	}, store, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(60 * time.Millisecond)
+	reg.Stop()
+	pairs, err := store.GetNodePairAggregates(ctx, "lab", old.Add(-time.Hour), old.Add(time.Hour))
+	if err != nil || len(pairs) != 1 {
+		t.Errorf("stored pairs = %d, %v; want 1", len(pairs), err)
+	}
+	if retried.Load() {
+		t.Error("tailnet with unknown settings was retried")
+	}
+}

@@ -37,6 +37,9 @@ type pendingSetup struct {
 	retry     func() (config.TailnetSpec, error)
 	cfg       PollerConfig
 	transport *lateTransport
+	// settingsUnknown means cfg lacks the entry's own settings. Such a
+	// tailnet is neither cleaned up nor started until a restart.
+	settingsUnknown bool
 }
 
 func (r *Registry) checkSomeTailnetReady() error {
@@ -49,7 +52,12 @@ func (r *Registry) checkSomeTailnetReady() error {
 }
 
 func newPendingRuntime(ctx context.Context, spec config.TailnetSpec, cause error, retry func() (config.TailnetSpec, error), store database.Store, cfg PollerConfig) *TailnetRuntime {
-	log.Printf("ERROR tailnet %s is unavailable and will be retried every %s: %v", spec.ID, setupRetryInterval, cause)
+	unknown := spec.SetupError != nil && spec.SetupError.SettingsUnknown
+	if unknown {
+		log.Printf("ERROR tailnet %s is unavailable until its settings are fixed and tsflow restarts: %v", spec.ID, cause)
+	} else {
+		log.Printf("ERROR tailnet %s is unavailable and will be retried every %s: %v", spec.ID, setupRetryInterval, cause)
+	}
 	service, transport := newLateService(spec)
 	poller := NewPoller(service, store, cfg)
 	poller.recordSetupError(cause)
@@ -67,7 +75,7 @@ func newPendingRuntime(ctx context.Context, spec config.TailnetSpec, cause error
 		DisplayName: spec.DisplayName,
 		Service:     service,
 		Poller:      poller,
-		setup:       &pendingSetup{cause: cause, retry: retry, cfg: cfg, transport: transport},
+		setup:       &pendingSetup{cause: cause, retry: retry, cfg: cfg, transport: transport, settingsUnknown: unknown},
 	}
 }
 
@@ -86,7 +94,7 @@ func (r *Registry) startSetups(ctx context.Context, entries []*TailnetRuntime) {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	for _, entry := range entries {
-		if entry.setup == nil {
+		if entry.setup == nil || entry.setup.settingsUnknown {
 			continue
 		}
 		wg.Add(1)
@@ -151,7 +159,7 @@ func (t *TailnetRuntime) trySetup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// The flow fields come from the same entry, so cfg still holds.
+	// cfg was built from the same entry's settings, so it still holds.
 	cfg := t.setup.cfg
 	if cfg.FlowBackend == config.FlowBackendS3 || cfg.FlowBackend == config.FlowBackendGCS {
 		source, err := NewObjectStoreSource(ctx, cfg.ObjectStore)

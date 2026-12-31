@@ -22,7 +22,7 @@ Any variable read through the config helpers also accepts a `VITE_` prefix, for 
 | `TAILSCALE_TAILNET` | `-` | Tailnet name. `-` means the tailnet the credential belongs to. |
 | `TAILSCALE_API_URL` | `https://api.tailscale.com` | |
 | `TSFLOW_TAILNETS_FILE` | - | YAML or JSON list of tailnets. Unset means one tailnet, id `default`, from the variables above. Don't set both. An entry's optional `display_name` labels it in the header switcher. See [Several tailnets](../README.md#several-tailnets). |
-| `TSFLOW_ISOLATE_TAILNET_FAILURES` | `false` | `true` starts the other tailnets when one entry of the tailnets file cannot be set up, for example a missing token file. That entry shows as unhealthy and is retried every minute. |
+| `TSFLOW_ISOLATE_TAILNET_FAILURES` | `false` | `true` starts the other tailnets when one entry of the tailnets file cannot be set up, for example a missing token file. That entry shows as unhealthy and is retried every minute when only its credentials were missing. |
 
 ## Server
 

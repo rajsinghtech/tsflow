@@ -21,7 +21,10 @@ type TailnetSpec struct {
 	Name string
 	// DisplayName is the optional label from display_name (or displayName)
 	// in the tailnets file. Empty means the UI labels the tailnet by Name.
-	DisplayName       string
+	DisplayName string
+	// SetupError is set when TSFLOW_ISOLATE_TAILNET_FAILURES kept an entry
+	// that failed to resolve. Such a spec has no credentials.
+	SetupError        *TailnetSetupError
 	APIURL            string
 	APIKey            string
 	OAuthClientID     string
@@ -54,9 +57,6 @@ type TailnetSpec struct {
 	// Audit is the optional audit block from the tailnets file. Nil means
 	// the entry has none. Use ResolveAudit for the effective source.
 	Audit *AuditSource
-	// SetupError is set when TSFLOW_ISOLATE_TAILNET_FAILURES kept an entry
-	// that failed to resolve. Such a spec has no credentials.
-	SetupError *TailnetSetupError
 }
 
 // ServiceConfig returns the Tailscale client settings for this tailnet.
