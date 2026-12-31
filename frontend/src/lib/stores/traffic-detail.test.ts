@@ -71,4 +71,33 @@ describe('minute detail', () => {
 		expect(calls.list).toHaveLength(0);
 		expect(get(trafficDetail)).toBeNull();
 	});
+
+	it('does not cache slices inside a backlog and refetches them as it fills', async () => {
+		loadTrafficDetail(base, base + 6 * hour, base + 6 * hour, { start: base + 2 * hour, end: base + 6 * hour });
+		await settle();
+
+		calls.list = [];
+		loadTrafficDetail(base, base + 6 * hour, base + 6 * hour, { start: base + 4 * hour, end: base + 6 * hour });
+		await settle();
+		expect(calls.list).toEqual([[base + 2 * hour, base + 4 * hour], [base + 4 * hour, base + 6 * hour]]);
+
+		calls.list = [];
+		loadTrafficDetail(base, base + 6 * hour, base + 6 * hour, null);
+		await settle();
+		expect(calls.list).toEqual([[base + 4 * hour, base + 6 * hour]]);
+
+		calls.list = [];
+		loadTrafficDetail(base, base + 6 * hour, base + 6 * hour, null);
+		await settle();
+		expect(calls.list).toHaveLength(0);
+	});
+
+	it('drops slices cached before the backlog was known', async () => {
+		loadTrafficDetail(base, base + 4 * hour, base + 4 * hour);
+		await settle();
+		calls.list = [];
+		loadTrafficDetail(base, base + 4 * hour, base + 4 * hour, { start: base + 3 * hour, end: base + 5 * hour });
+		await settle();
+		expect(calls.list).toEqual([[base + 2 * hour, base + 4 * hour]]);
+	});
 });

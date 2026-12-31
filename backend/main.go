@@ -351,14 +351,14 @@ func main() {
 		api.GET("/dns/nameservers", liveCache, handlerService.GetDNSNameservers)
 
 		// Stored historical data - longer cache for time-series
-		histCache := middleware.CacheMiddleware(middleware.LongCacheConfig())
+		histCache := handlerService.SkipCacheWhileUnfilled(middleware.CacheMiddleware(middleware.LongCacheConfig()), false)
 		api.GET("/flow-logs", handlerService.GetStoredFlowLogs)
 		api.GET("/flow-logs/aggregated", histCache, handlerService.GetAggregatedFlowLogs)
 		api.GET("/flow-logs/range", handlerService.GetDataRange)
 		api.GET("/bandwidth", histCache, handlerService.GetBandwidthAggregated)
 
 		// Stats endpoints - longer cache for aggregated analytics
-		statsCache := middleware.CacheMiddleware(middleware.LongCacheConfig())
+		statsCache := handlerService.SkipCacheWhileUnfilled(middleware.CacheMiddleware(middleware.LongCacheConfig()), true)
 		stats := api.Group("/stats")
 		{
 			stats.GET("/overview", statsCache, handlerService.GetStatsOverview)

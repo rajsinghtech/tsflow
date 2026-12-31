@@ -14,5 +14,9 @@ export function lookbackNotice(coverage: NewPairCoverage | undefined, formatDate
 	if (!dataStart || Number.isNaN(dataStart.getTime())) {
 		return 'No stored data covers the lookback, so every pair in the window is listed.';
 	}
+	const lookbackStart = coverage.lookbackStart ? new Date(coverage.lookbackStart) : null;
+	if (lookbackStart && dataStart <= lookbackStart) {
+		return 'Part of the lookback is still being ingested. A pair last seen in that time shows up here as new.';
+	}
 	return `Stored data starts ${formatDate(dataStart)}, inside the lookback. A pair last seen before then shows up here as new.`;
 }

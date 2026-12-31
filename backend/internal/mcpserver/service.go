@@ -23,7 +23,8 @@ const instructions = "Read-only TSFlow flow data. Tailnet allowlists match the R
 	"Physical transport is excluded unless trafficTypes includes physical. DERP relays are labeled DERP relay. " +
 	"Omitting trafficTypes includes exit traffic, while the TSFlow UI defaults to virtual and subnet; pass [virtual, subnet] to match the screen. " +
 	"new_connections looks back 24h by default where the UI and REST use 7d. " +
-	"Pass tailnet when more than one tailnet is configured. Windows default to the last hour and cannot exceed 7 days."
+	"Pass tailnet when more than one tailnet is configured. Windows default to the last hour and cannot exceed 7 days. " +
+	"When a result has complete=false, part of the window is missing from storage and incompleteReason says why."
 
 // Options configures the /mcp route.
 type Options struct {

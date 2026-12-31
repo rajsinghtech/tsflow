@@ -93,6 +93,8 @@ type Poller struct {
 	catchUp      catchUpState
 	catchUpSlots chan struct{}
 
+	ingest ingestState
+
 	// Device identities last written to node_metadata, by id, so a device
 	// refresh only writes rows that changed. See persistDeviceIdentities.
 	storedIdentities   map[string]string
@@ -177,6 +179,8 @@ func (p *Poller) Start(ctx context.Context) error {
 	p.cancel = cancel
 	p.mu.Unlock()
 
+	p.seedIngest(runCtx)
+
 	log.Printf("Starting background poller for tailnet %s (backend: %s, interval: %v, retention: %v)",
 		p.tailnetIDOrDefault(), p.config.FlowBackend, p.config.PollInterval, p.config.Retention)
 
@@ -235,6 +239,7 @@ func (p *Poller) Stats() map[string]any {
 		stats["lastError"] = p.lastPollError
 		stats["lastErrorTime"] = p.lastPollErrorTime
 	}
+	p.addIngestStats(stats)
 	return stats
 }
 
@@ -600,6 +605,11 @@ func (p *Poller) pollObjectStore(ctx context.Context, start, end time.Time) erro
 			p.catchUp.wanted = false
 			return err
 		}
+		p.updateIngest(func(st *ingestState) {
+			if lastProcessed.After(st.cursor) {
+				st.cursor = lastProcessed.UTC().Truncate(time.Second)
+			}
+		})
 	}
 	// Objects committed before a later object failed are still ingested.
 	// Count them, or the status undercounts after any partial failure.
@@ -683,6 +693,7 @@ func (p *Poller) pollRange(ctx context.Context, start, end time.Time) error {
 		if err := p.store.UpdatePollState(ctx, p.tailnetIDOrDefault(), end); err != nil {
 			return err
 		}
+		p.advanceAPIIngest(end)
 		p.mu.Lock()
 		p.lastPollTime = time.Now()
 		p.lastPollCount = 0
@@ -703,6 +714,8 @@ func (p *Poller) pollRange(ctx context.Context, start, end time.Time) error {
 	}); err != nil {
 		return fmt.Errorf("failed to commit poll results: %w", err)
 	}
+
+	p.advanceAPIIngest(end)
 
 	// Update rolling cache for fast live view queries
 	p.rollingCache.Update(nodePairs, totalBandwidth, nodeBandwidth, trafficStats)

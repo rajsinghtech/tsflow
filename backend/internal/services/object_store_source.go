@@ -359,6 +359,7 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 	}
 	if len(objects) == 0 {
 		p.catchUp.arrivalsSince(nil, nil, end.Add(-s.cfg.Lookback))
+		p.beginObjectBacklog(nil, nil, nil, end)
 		return 0, 0, end, nil
 	}
 	processedObjects := 0
@@ -393,6 +394,8 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 		log.Printf("Object-store poll found %d un-ingested objects; processing the %d newest and %d oldest, resuming at %s",
 			len(pending), live, len(selected)-live, deferredAt.Format(time.RFC3339))
 	}
+	backlog := p.beginObjectBacklog(objects, pending, selected, end)
+	defer backlog.finish()
 	progress := 0
 	transientFailure := false
 
@@ -418,6 +421,7 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 					}
 					s.clearReadFailure(obj.key)
 					progress++
+					backlog.done(obj.key)
 					if obj.logTime.After(lastProcessed) {
 						lastProcessed = obj.logTime
 					}
@@ -473,6 +477,7 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 		p.observeIngest(nodePairs, trafficStats)
 		processedObjects++
 		progress++
+		backlog.done(obj.key)
 		processedFlows += len(flows)
 		if pollEnd.After(lastProcessed) {
 			lastProcessed = pollEnd

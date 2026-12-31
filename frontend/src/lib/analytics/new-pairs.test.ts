@@ -16,4 +16,11 @@ describe('lookbackNotice', () => {
 		// The Me summary sends dataStart: null when nothing is stored.
 		expect(lookbackNotice({ lookbackComplete: false, dataStart: null }, fmt)).toContain('No stored data');
 	});
+	it('blames a backlog when data starts before the lookback', () => {
+		const notice = lookbackNotice(
+			{ lookbackComplete: false, lookbackStart: '2026-03-01T00:00:00Z', dataStart: '2026-02-27T12:00:00Z' },
+			fmt
+		);
+		expect(notice).toContain('still being ingested');
+	});
 });

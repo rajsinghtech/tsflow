@@ -422,6 +422,12 @@ The older S3 names still work when the `TSFLOW_S3_*` name is unset: `TAILSCALE_L
 
 TSFlow stores per-minute flow aggregates in SQLite with a rolling retention window (default 30 days). Charts over wider windows use query-time bucketing — no data loss from pre-aggregation. When `TSFLOW_FLOW_BACKEND=s3`, TSFlow imports immutable `network/YYYY/MM/DD/*.ndjson`, `*.ndjson.zst`, `*.ndjson.zstd`, `*.ndjson.gz`, or `*.ndjson.gzip` objects from S3-compatible storage and tracks ingested object keys so repeated polling does not double count traffic.
 
+#### Missing data
+
+While a backlog replays, the newest data is stored before the middle is filled. `GET /api/poller/status` and each tailnet's `poller` in `GET /api/tailnets` and `list_tailnets` report `cursor`, `pendingObjects`, and `unfilled`, the `start` and `end` of the time whose logs are not all ingested. `unfilled` also covers time after the last successful poll once ingest is more than 30 minutes behind (or twice the poll interval, if longer). The UI shows "Backlog replaying" and keeps reloading that part of the timeline.
+
+Every MCP flow tool that takes a window adds `dataStart`, `dataEnd`, and `complete` to its result. `complete` is false when the window starts before the stored data, overlaps `unfilled`, or nothing is stored, and `incompleteReason` says why. The few minutes of normal ingest delay before now do not count.
+
 ### Ranked talkers and pairs
 
 `GET /api/analytics/talkers` and `GET /api/analytics/pairs` return JSON rankings for a time window. The Analytics page's Top Talkers and Top Pairs tables use them, for the page's window and traffic-type filter, with previous and next pages, a bytes or flows sort, and a search box. Clicking a device name opens it on the traffic graph over the same window. The `/api/stats/top-talkers` and `/api/stats/top-pairs` routes stay for API callers.
@@ -436,7 +442,7 @@ An hour that sits fully inside the window is read from the hourly rollup (`node_
 
 `GET /api/analytics/new-pairs` lists directed pairs that appear in the selected window and do not appear in the lookback immediately before it. `lookback` defaults to `7d`. It also accepts `24h`, `30d`, or any duration from `1h` through `90d`. `limit`, `offset`, `start`, `end`, `tailnet`, and `trafficTypes` match the ranked pair route. Rows are ordered by first seen, newest first, then by volume. There is no alert. The MCP `new_connections` tool reads this route, and the Me tab shows new connections for your own devices. There's no separate New tab anymore; old `/new` links open Analytics with the same query string.
 
-`metadata.lookbackStart` is where the lookback begins. `metadata.dataStart` is the earliest stored minute and is left out when nothing is stored. `metadata.lookbackComplete` is false when stored data starts after `lookbackStart`. A pair last seen before the data starts then shows up as new, and the page says so.
+`metadata.lookbackStart` is where the lookback begins. `metadata.dataStart` is the earliest stored minute and is left out when nothing is stored. `metadata.lookbackComplete` is false when stored data starts after `lookbackStart` or the lookback overlaps time that is not ingested yet. A pair last seen in the missing time then shows up as new, and the page says so.
 
 Physical traffic is left out unless `trafficTypes` includes `physical`. A DERP address is labeled `DERP relay`. Complete hours are read from `node_pair_hours`.
 

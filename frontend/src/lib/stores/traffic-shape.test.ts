@@ -13,6 +13,9 @@ vi.mock('#lib/services', () => ({
 			latest: '2026-10-07T12:00:00.000Z',
 			count: 100
 		})),
+		getPollerStatus: vi.fn(async () => ({
+			unfilled: { start: '2026-10-06T00:00:00.000Z', end: '2026-10-06T16:00:00.000Z' }
+		})),
 		getBandwidth: vi.fn(async (start: Date, end: Date) => {
 			calls.bandwidth++;
 			const buckets = [];
@@ -79,5 +82,23 @@ describe('traffic shape', () => {
 
 		dataSourceStore.setSelectedRange(new Date(t0 + 37 * H), new Date(t0 + 43 * H));
 		expect(get(windowCoverage)).toMatchObject({ kind: 'partial', reason: 'gap', coveredMs: 3 * H, totalMs: 6 * H });
+	});
+
+	it('reloads the overview as a backlog fills and marks windows inside it', async () => {
+		await dataSourceStore.fetchDataRange();
+		await dataSourceStore.fetchPollerStatus();
+		const backlog = { start: t0 + 24 * H, end: t0 + 40 * H };
+		loadTrafficShape(earliest, latest, backlog);
+		await settle();
+		const first = calls.bandwidth;
+		dataSourceStore.setSelectedRange(new Date(t0 + 28 * H), new Date(t0 + 35 * H));
+		expect(get(windowCoverage)).toEqual({ kind: 'none', reason: 'backlog', backlog });
+
+		loadTrafficShape(earliest, latest, { ...backlog });
+		await settle();
+		expect(calls.bandwidth).toBe(first);
+		loadTrafficShape(earliest, latest, null);
+		await settle();
+		expect(calls.bandwidth).toBe(first * 2);
 	});
 });

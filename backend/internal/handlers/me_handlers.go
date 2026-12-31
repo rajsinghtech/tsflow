@@ -110,6 +110,7 @@ func (h *Handlers) GetViewerSummary(c *gin.Context) {
 	}
 	h.markViewerOnline(tn, devices)
 
+	lookbackStart, dataStart, lookbackComplete := h.lookbackCoverage(ctx, tn.id, startTime, lookback)
 	pairs, _, err := h.store.ListNewPairs(ctx, tn.id, startTime, endTime, database.NewPairQuery{
 		Lookback:     lookback,
 		Limit:        20,
@@ -129,7 +130,6 @@ func (h *Handlers) GetViewerSummary(c *gin.Context) {
 		pairs = []database.NewPair{}
 	}
 	labelNewPairs(pairs)
-	lookbackStart, dataStart, lookbackComplete := h.lookbackCoverage(ctx, tn.id, startTime, lookback)
 
 	var traffic database.TrafficByteTotal
 	var flows int64
