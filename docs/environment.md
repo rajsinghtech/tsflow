@@ -48,7 +48,7 @@ Any variable read through the config helpers also accepts a `VITE_` prefix, for 
 | `TSFLOW_TAGS` | - | Comma-separated, for example `tag:tsflow`. |
 | `TSFLOW_FUNNEL` | `false` | Refused with more than one tailnet. |
 | `TSFLOW_STATE_DIR` | `./data/tsnet-state` | |
-| `TSFLOW_HEALTH_PORT` | - | Plain port serving only `/health`, for probes. Only with `TSFLOW_SERVE=true`. |
+| `TSFLOW_HEALTH_PORT` | - | Plain port serving only `/health` and `/ready`, for probes. Only with `TSFLOW_SERVE=true`. |
 | `TS_CLIENT_ID` | - | Federated client id for the tsnet node. |
 | `TS_ID_TOKEN` | - | Set exactly one of these three. |
 | `TS_ID_TOKEN_FILE` | - | Read once at startup. |
