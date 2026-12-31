@@ -37,10 +37,16 @@ type WhoIsClient interface {
 
 // Identity is the viewer attached to one request.
 type Identity struct {
-	Login       string
-	Name        string
-	Node        string
-	Groups      []string
+	Login  string
+	Name   string
+	Node   string
+	Groups []string
+	// Plane is the value of the plane header, empty on the default plane.
+	Plane string
+	// ExtendedGrants is set when TSFLOW_ACCESS_EXTENDED_GRANTS is on.
+	ExtendedGrants bool
+	// tags are the node's tags when WhoIs identified it.
+	tags        []string
 	Allow       Allow
 	Autoscope   string
 	DeviceScope *DeviceScope
@@ -84,8 +90,13 @@ func Resolve(r *http.Request, cfg config.Access, who WhoIsClient) (Identity, err
 		return Identity{}, err
 	}
 	ident.Autoscope = cfg.Autoscope
+	ident.ExtendedGrants = cfg.ExtGrants
 	if cfg.Autoscope == config.AccessAutoscopeUser || cfg.Autoscope == config.AccessAutoscopeGroups {
-		ident.DeviceScope = DeviceScopeFor(cfg.Autoscope, ident.Login, ident.Groups, cfg.GroupGrants)
+		scopeGroups := ident.Groups
+		if cfg.ExtGrants && cfg.Grants != config.AccessGrantsIdentity {
+			scopeGroups = grantKeys(cfg, ident.Login, ident.Groups, ident.tags, ident.Plane)
+		}
+		ident.DeviceScope = DeviceScopeFor(cfg.Autoscope, ident.Login, scopeGroups, cfg.GroupGrants)
 	}
 	return ident, nil
 }
@@ -107,7 +118,7 @@ func resolveWhoIs(ctx context.Context, who WhoIsClient, addr string, cfg config.
 		ident.Allow = Allow{All: true}
 		return ident, nil
 	}
-	matched, allow, err := allowFromWhoIs(resp, cfg, ident.Groups, headerGroups)
+	matched, allow, err := allowFromWhoIs(resp, cfg, ident.Login, ident.Groups, headerGroups)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -134,6 +145,10 @@ func resolveHeaders(r *http.Request, cfg config.Access) (Identity, error) {
 			Allow:  Allow{All: true},
 		}, nil
 	}
+	plane, err := requestPlane(r, cfg)
+	if err != nil {
+		return Identity{}, err
+	}
 	matched := false
 	var allow Allow
 
@@ -147,7 +162,7 @@ func resolveHeaders(r *http.Request, cfg config.Access) (Identity, error) {
 			allow = capAllow
 		}
 	}
-	if groupMatched, groupAllow := allowFromGroups(groups, cfg.GroupGrants); groupMatched {
+	if groupMatched, groupAllow := allowedByGrants(cfg, login, groups, nil, plane); groupMatched {
 		matched = true
 		mergeAllow(&allow, groupAllow)
 	}
@@ -158,6 +173,7 @@ func resolveHeaders(r *http.Request, cfg config.Access) (Identity, error) {
 		Login:  login,
 		Name:   name,
 		Groups: groups,
+		Plane:  plane,
 		Allow:  allow,
 	}, nil
 }
@@ -171,6 +187,7 @@ func identityFromWhoIs(resp *apitype.WhoIsResponse) Identity {
 	}
 	if resp.Node != nil {
 		ident.Node = strings.TrimSpace(resp.Node.Name)
+		ident.tags = resp.Node.Tags
 	}
 	return ident
 }
@@ -179,7 +196,7 @@ func whoIsIdentified(ident Identity) bool {
 	return ident.Login != "" || ident.Name != "" || ident.Node != ""
 }
 
-func allowFromWhoIs(resp *apitype.WhoIsResponse, cfg config.Access, profileGroups, headerGroups []string) (bool, Allow, error) {
+func allowFromWhoIs(resp *apitype.WhoIsResponse, cfg config.Access, login string, profileGroups, headerGroups []string) (bool, Allow, error) {
 	matched := false
 	var allow Allow
 	if cfg.Capability != "" && resp.CapMap != nil {
@@ -198,7 +215,7 @@ func allowFromWhoIs(resp *apitype.WhoIsResponse, cfg config.Access, profileGroup
 		}
 	}
 	groups := unionNames(profileGroups, headerGroups)
-	if groupMatched, groupAllow := allowFromGroups(groups, cfg.GroupGrants); groupMatched {
+	if groupMatched, groupAllow := allowedByGrants(cfg, login, groups, nodeTags(resp), ""); groupMatched {
 		matched = true
 		mergeAllow(&allow, groupAllow)
 	}

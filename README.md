@@ -72,6 +72,17 @@ All of these use made-up demo data.
 
 <img alt="Time range picker" src="docs/images/time-picker.png">
 
+## Search and sharing
+
+The Traffic search box takes a device name, IP, tag or login, plus `tag:`, `ip:` and `user@` prefixes. It also takes:
+
+- A CIDR, such as `10.20.0.0/24` or `fd7a:115c:a1e0::/48`, bare or after `ip:`.
+- `port:443`, `port:80,443` or `port:8000-8100`, which keeps the connections that used one of those service ports. Byte totals still cover all traffic on each matching connection. Only the 20 busiest ports of a connection are kept.
+
+Press `/` to jump to the search box and `Esc` to clear it. When nothing matches, the graph says so and offers any switched-off traffic type that has a match.
+
+The address bar follows the search (`q`), the selected device (`device`) or connection (`edge`), and the traffic types (`types=virtual,subnet`), next to the tailnet and time range. **Copy link** (`t` then `c`) copies all of it. `device` also accepts an address or a unique hostname. Traffic types from a link apply to that visit and don't replace the recipient's saved choice.
+
 ## Configuration
 
 ### Authentication
@@ -94,7 +105,7 @@ The single-tailnet environment variables configure one tailnet with id `default`
 
 Data routes take an optional `tailnet` query parameter. With one configured tailnet the parameter can be omitted, and the JSON matches a single-tailnet install. With several tailnets, a missing parameter uses id `default` when that id is configured. If it is not, the response is 400 and lists the valid ids. An unknown id is 404. `GET /api/tailnets` returns each id, display name, and poller status, including the last error. The display name is the entry's `display_name` when one is set, and the tailnet name otherwise. With a display name, the entry also has `tailnet`, the tailnet name. It does not return credentials. The UI calls `GET /api/tailnets` once on load. With one tailnet it shows no switcher and leaves data requests unchanged. With several, a header switcher keeps the choice in the `tailnet` query parameter and sends that id on data requests.
 
-**Tailnet switcher**: pick a tailnet from the header. Each entry shows its `display_name`, with the tailnet name and id underneath. Without a `display_name`, the tailnet name is the label.
+**Tailnet switcher**: pick a tailnet from the header. Each entry shows its `display_name`, with the tailnet name and id underneath. Without a `display_name`, the tailnet name is the label. If that name is an opaque Tailscale id (such as `T1234abcd11CNTRL`), the entry's `id` is the label instead. When only one tailnet is visible and it has a display name, the header shows that name without a switcher. A link whose `tailnet` doesn't exist, or that the viewer can't access, opens the default tailnet with a warning.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/tailnet-switcher-dark.png">
@@ -115,9 +126,9 @@ tailnets:
     s3_prefix: lab/network/
 ```
 
-`s3_prefix` is optional. When it is omitted, the tailnet uses `TSFLOW_S3_PREFIX`. `prefix` is the same field. `api_url` and `oauth_scopes` are optional too. `display_name` is an optional label for the header switcher, such as `Lab`. The switcher shows it with the tailnet name and id underneath. `displayName` is the same field. Without it, the switcher shows the tailnet name with the id underneath. `oauth_scopes` is a comma-separated string or a list. An entry needs either `api_key_env` or `api_key_file`, or both OAuth client id and secret. Do not set both an environment variable and a file for the same secret. An `auth` block (`type: oauth`, `api_key`, or `wif`) is the other way to set credentials. Do not combine it with the flat credential fields. See [docs/workload-identity.md](docs/workload-identity.md).
+`s3_prefix` is optional. When it is omitted, the tailnet uses `TSFLOW_S3_PREFIX`. `prefix` is the same field. `api_url` and `oauth_scopes` are optional too. `display_name` is an optional label for the header switcher, such as `Lab`. The switcher shows it with the tailnet name and id underneath. `displayName` is the same field. Without it, the switcher shows the tailnet name with the id underneath, or the id when the tailnet name is an opaque Tailscale id. `oauth_scopes` is a comma-separated string or a list. An entry needs either `api_key_env` or `api_key_file`, or both OAuth client id and secret. Do not set both an environment variable and a file for the same secret. An `auth` block (`type: oauth`, `api_key`, or `wif`) is the other way to set credentials. Do not combine it with the flat credential fields. See [docs/workload-identity.md](docs/workload-identity.md).
 
-An entry can also say where its flow logs live. `flow_backend` is `api`, `s3`, or `gcs`. `bucket`, `region`, `endpoint`, and `s3_auth` (`static`, `aws_default`, or `gcs_adc`) override the matching process settings. A field that is left out inherits the process value, so existing files that only set `s3_prefix` stay valid. `role_arn` with `web_identity_token_file` assumes that AWS role from the OIDC token in the file (`AssumeRoleWithWebIdentity`). That client does not read `AWS_ROLE_ARN` or `AWS_WEB_IDENTITY_TOKEN_FILE`, so two tailnets can use two token files. Static object-store keys stay on the process.
+An entry can also say where its flow logs live. `flow_backend` is `api`, `s3`, `gcs`, or `off`. `bucket`, `region`, `endpoint`, and `s3_auth` (`static`, `aws_default`, or `gcs_adc`) override the matching process settings. A field that is left out inherits the process value, so existing files that only set `s3_prefix` stay valid. `role_arn` with `web_identity_token_file` assumes that AWS role from the OIDC token in the file (`AssumeRoleWithWebIdentity`). That client does not read `AWS_ROLE_ARN` or `AWS_WEB_IDENTITY_TOKEN_FILE`, so two tailnets can use two token files. Static object-store keys stay on the process.
 
 ```yaml
 tailnets:
@@ -145,11 +156,30 @@ tailnets:
 
 `prod` reads a GCS bucket with Application Default Credentials. `staging` assumes a role in another account with a Google-issued ID token. `lab` has no streaming bucket and uses the Tailscale API logs endpoint.
 
+`flow_backend: off` is for an audit-only tailnet, such as one whose plan has no network flow logging. tsflow collects no flow logs for it and rejects object store fields on the entry. Device lookups, policy and audit logs keep working. The switcher marks the tailnet as audit only, and the traffic pages say why they are empty and link to the audit log for viewers who can read it. `GET /api/tailnets` reports it as `poller.flowBackend: "off"`.
+
+`retention` and `initial_backfill` override `TSFLOW_RETENTION` and `TSFLOW_INITIAL_BACKFILL` for one tailnet. Both take Go durations (`96h`) or whole days (`30d`), and `retention: 0` keeps that tailnet's data forever. Left out, they inherit the process values. Older tsflow builds reject a file that uses these fields, so remove them before rolling back. The older build then applies `TSFLOW_RETENTION` to every tailnet and deletes anything older on its first cleanup. To keep that history, first raise `TSFLOW_RETENTION` to the longest per-tailnet value, or set it to `0` if any entry uses `retention: 0`.
+
+```yaml
+tailnets:
+  - id: prod
+    tailnet: prod.example.com
+    api_key_env: PROD_TAILSCALE_API_KEY
+    retention: 96h
+    initial_backfill: 2h
+  - id: lab
+    tailnet: lab.example.com
+    api_key_env: LAB_TAILSCALE_API_KEY
+    retention: 30d
+```
+
 JSON uses the same fields:
 
 ```json
 {"tailnets":[{"id":"default","tailnet":"example.com","api_key_env":"DEFAULT_TAILSCALE_API_KEY"}]}
 ```
+
+By default one entry that cannot be set up, such as one whose token file is missing, stops tsflow. With `TSFLOW_ISOLATE_TAILNET_FAILURES=true` the other tailnets start and that entry is listed as unhealthy: its poller is stopped (`tsflow_poller_up` is 0) and `lastError` says why. Flows it stored earlier stay readable until retention removes them. tsflow tries the entry again every minute and starts it once it works, so a token file that shows up late needs no restart. When the entry's other settings are invalid, such as a misspelled `flow_backend`, its stored flows are left untouched and it stays down until a restart. An audit source that cannot be opened is likewise left off for that tailnet only, until the next restart. A file that does not parse, an unknown field, a missing or duplicate id, and a file where no entry works still stop startup.
 
 ### Environment Variables
 
@@ -197,7 +227,7 @@ TSFlow can embed a Tailscale node and serve itself directly on your tailnet, eli
 | `TSFLOW_TAGS` | Comma-separated ACL tags (e.g. `tag:tsflow`) | - |
 | `TSFLOW_FUNNEL` | Expose via Tailscale Funnel. Refused when more than one tailnet is configured. | `false` |
 | `TSFLOW_STATE_DIR` | tsnet state persistence directory | `./data/tsnet-state` |
-| `TSFLOW_HEALTH_PORT` | Also serve `GET /health`, and nothing else, on this plain port. For Kubernetes probes, which cannot reach the tailnet. Only valid with `TSFLOW_SERVE=true`. | - |
+| `TSFLOW_HEALTH_PORT` | Also serve `GET /health` and `GET /ready`, and nothing else, on this plain port. For Kubernetes probes, which cannot reach the tailnet. Only valid with `TSFLOW_SERVE=true`. | - |
 
 ##### Workload Identity Federation
 
@@ -257,13 +287,13 @@ TSFlow will be accessible at both `https://tsflow.<your-tailnet>.ts.net` and `ht
 
 Access control is off unless you set it. With the variables below unset, every request behaves as it does today, including `GET /api/tailnets` and the data routes. Health checks stay open either way: `GET /health` and `GET /api/health`.
 
-When it is on, a viewer needs a Tailscale application capability, or membership in a mapped group, unless you set `TSFLOW_ACCESS_GRANTS=identity`. That setting is explicit: any resolved WhoIs identity, or a `Tailscale-User-Login` header from a trusted proxy, can see every configured tailnet, and no identity is 403. whoami and autoscope still work. Unset, or `required`, still requires a capability or a group grant, including when `TSFLOW_ACCESS_MODE` is set. The capability name is `TSFLOW_ACCESS_CAPABILITY`. The example below uses `example.com/cap/tsflow`. Each grant is a JSON object. The only field is optional:
+When it is on, a viewer needs a Tailscale application capability, or membership in a mapped group, unless you set `TSFLOW_ACCESS_GRANTS=identity`. That setting is explicit: any resolved WhoIs identity, or a `Tailscale-User-Login` header from a trusted proxy, can see every configured tailnet, and no identity is 403. whoami and autoscope still work. Unset, or `required`, still requires a capability or a group grant, including when `TSFLOW_ACCESS_MODE` is set. `identity` ignores a grant map, so a map that limits tailnets logs a warning at startup, and is refused with `TSFLOW_ACCESS_EXTENDED_GRANTS=true`. The capability name is `TSFLOW_ACCESS_CAPABILITY`. The example below uses `example.com/cap/tsflow`. Each grant is a JSON object. The only field is optional:
 
 ```json
 {"tailnets": ["default", "lab"]}
 ```
 
-Omit `tailnets`, or include `"*"`, to allow every configured tailnet id. Those ids are the ones from `TSFLOW_TAILNETS_FILE` (`default` when you use the single-tailnet environment variables). A request with no matching capability and no mapped group is `403` with `missing access grant`. `GET /api/tailnets` lists only the tailnets that grant allows. Other data routes return `403` for a tailnet the grant does not include. If several grants match, the tailnet lists are unioned. One grant that allows every tailnet allows every tailnet.
+Omit `tailnets`, or include `"*"`, to allow every configured tailnet id. Those ids are the ones from `TSFLOW_TAILNETS_FILE` (`default` when you use the single-tailnet environment variables). A request with no matching capability and no mapped group is `403` with `missing access grant`. `GET /api/tailnets` lists only the tailnets that grant allows. Other data routes return `403` for a tailnet the grant does not include. With `TSFLOW_ACCESS_EXTENDED_GRANTS=true`, when a viewer is granted exactly one configured tailnet, data routes use it if `tailnet` is omitted. If several grants match, the tailnet lists are unioned. One grant that allows every tailnet allows every tailnet.
 
 Identity is logged per request only when `TSFLOW_LOG_LEVEL=debug`.
 
@@ -318,8 +348,22 @@ If a local tailscaled socket is reachable, header mode calls WhoIs on the `X-For
 
 Some proxies forward identity and a groups header, and do not forward app capabilities. Set `TSFLOW_ACCESS_GROUPS_HEADER` to that header name. Values are comma-separated and must match the keys in the grant map exactly. Load the map from `TSFLOW_ACCESS_GROUP_GRANTS` or `TSFLOW_ACCESS_GROUP_GRANTS_FILE`, not both. The values use the same grant object as the capability. A mapped group grants access. If a request has both a capability and mapped groups, the tailnet lists are unioned.
 
+By default every key matches groups only. Set `TSFLOW_ACCESS_EXTENDED_GRANTS=true` to turn on the login, tag, `*` and plane grants below. A key that is a login (it contains `@` and does not start with `group:`) or a tag (`tag:bot`) then also matches the caller's own login, ignoring case. A tag key matches when your proxy sends a tagged node's tag as its login, or when WhoIs reports that tag on the node. Other keys match groups only.
+
 ```json
-{"group:eng": {"tailnets": ["default"]}, "group:ops": {}, "ops@example.com": {"tailnets": ["lab"]}}
+{"group:eng": {"tailnets": ["default"]}, "group:ops": {}, "ops@example.com": {"tailnets": ["lab"]}, "tag:bot": {"tailnets": ["lab"]}}
+```
+
+The key `"*"` is an opt-in default grant for every identified person, unioned with their other grants. A person is a caller whose login contains `@`. Tagged callers never get it, and neither do callers on a plane other than the default one (below).
+
+```json
+{"*": {"tailnets": ["default"]}, "group:ops": {"tailnets": ["default", "lab"]}}
+```
+
+Some proxies serve callers from more than one source, such as a partner's tailnet, and mark those requests with a header. Set `TSFLOW_ACCESS_PLANE_HEADER` to that header so a login or group from one source cannot use another's grant. A grant with `"plane": "partner"` applies only when the header is `partner`. A grant without `plane` applies only when the header is absent. Each key belongs to one plane. Audit viewers apply to the default plane only. This needs extended grants, `TSFLOW_ACCESS_LOCAL_WHOIS=off` and no capability, and the proxy must always set or remove the header.
+
+```json
+{"group:eng": {"tailnets": ["default"]}, "partners": {"tailnets": ["lab"], "plane": "partner"}}
 ```
 
 Caddy, using the Tailscale plugin for identity. `tailscale_user` is the full login and `tailscale_name` is the display name. If the proxy also sends a groups header, forward that header under the name you set in `TSFLOW_ACCESS_GROUPS_HEADER`.
@@ -386,6 +430,7 @@ Startup fails when the settings disagree. Header mode without trusted CIDRs is r
 | `TSFLOW_SQLITE_CACHE_MB` | SQLite page cache, in MiB, of the one writer connection. Each import upserts into the node_pairs indexes, so on a large database a small cache turns most rows into disk reads. It grows only as pages are read, up to the cap. Read connections keep about 40 MiB each. | `1024` |
 | `TSFLOW_SQLITE_MMAP_MB` | SQLite `mmap_size`, in MiB, for every connection. Mapped pages are the OS page cache, shared by all connections, so this is not multiplied per connection. Set `0` to disable. | `1024` |
 | `TSFLOW_RETENTION` | How long to keep flow data. Set `0` to disable cleanup. | `720h` for API mode, disabled for S3 mode |
+| `TSFLOW_MINUTE_RETENTION` | Keep per-minute pair data for this long and only hourly rollups before that. See [docs/tiered-retention.md](docs/tiered-retention.md). | off |
 | `TSFLOW_FLOW_BACKEND` | Flow backend: `api`, `s3`, or `gcs` | `api` |
 | `TSFLOW_S3_AUTH` | `static`, `aws_default`, or `gcs_adc` | `static` |
 | `TSFLOW_S3_ROLE_ARN` | Optional role to assume when auth is `aws_default`. With a web identity token file this is `AssumeRoleWithWebIdentity`. | - |
@@ -398,7 +443,7 @@ Startup fails when the settings disagree. Header mode without trusted CIDRs is r
 | `TSFLOW_S3_SECRET_ACCESS_KEY` | S3 secret access key | - |
 | `TSFLOW_S3_PATH_STYLE` | Path-style bucket addressing | `true`, `false` with `aws_default` |
 | `TSFLOW_S3_LOOKBACK` | Object-store listing overlap for late objects | `15m` |
-| `TSFLOW_S3_MAX_OBJECTS_PER_POLL` | Max objects imported per poll cycle | `500` |
+| `TSFLOW_S3_MAX_OBJECTS_PER_POLL` | Max objects imported per poll cycle. While a larger backlog is pending, the next cycle starts right away, one tailnet at a time. | `500` |
 
 The older S3 names still work when the `TSFLOW_S3_*` name is unset: `TAILSCALE_LOGS_S3_*`, `AWS_ENDPOINT_URL`, `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and lower-case `endpoint` and `region`. With no backend set, an endpoint plus keys still means `s3`. Every variable also accepts a `VITE_` prefix. See [docs/environment.md](docs/environment.md#older-names-that-still-work).
 
@@ -406,11 +451,17 @@ The older S3 names still work when the `TSFLOW_S3_*` name is unset: `TAILSCALE_L
 
 TSFlow stores per-minute flow aggregates in SQLite with a rolling retention window (default 30 days). Charts over wider windows use query-time bucketing — no data loss from pre-aggregation. When `TSFLOW_FLOW_BACKEND=s3`, TSFlow imports immutable `network/YYYY/MM/DD/*.ndjson`, `*.ndjson.zst`, `*.ndjson.zstd`, `*.ndjson.gz`, or `*.ndjson.gzip` objects from S3-compatible storage and tracks ingested object keys so repeated polling does not double count traffic.
 
+#### Missing data
+
+While a backlog replays, the newest data is stored before the middle is filled. `GET /api/poller/status` and each tailnet's `poller` in `GET /api/tailnets` and `list_tailnets` report `cursor`, `pendingObjects`, and `unfilled`, the `start` and `end` of the time whose logs are not all ingested. `unfilled` also covers time after the last successful poll once ingest is more than 30 minutes behind (or twice the poll interval, if longer). The UI shows "Backlog replaying" and keeps reloading that part of the timeline.
+
+Every MCP flow tool that takes a window adds `dataStart`, `dataEnd`, and `complete` to its result. `complete` is false when the window starts before the stored data, overlaps `unfilled`, or nothing is stored, and `incompleteReason` says why. The few minutes of normal ingest delay before now do not count.
+
 ### Ranked talkers and pairs
 
 `GET /api/analytics/talkers` and `GET /api/analytics/pairs` return JSON rankings for a time window. The Analytics page's Top Talkers and Top Pairs tables use them, for the page's window and traffic-type filter, with previous and next pages, a bytes or flows sort, and a search box. Clicking a device name opens it on the traffic graph over the same window. The `/api/stats/top-talkers` and `/api/stats/top-pairs` routes stay for API callers.
 
-`start` and `end` are RFC3339. `limit` defaults to 20 and stops at 200. `offset` defaults to 0. `sort` is `bytes` (total volume, the default) or `flows`. On a single-tailnet install the `tailnet` parameter can be omitted. With several tailnets, pass the same id the other data routes use. Optional `q` narrows both rankings before paging, with the same rules as the traffic graph search: `tag:x`, `ip:x`, `user@x` for the owner login (including the creator login recorded for a tagged device), or a case-insensitive substring of a device name, owner email, address, or tag. A pair matches when either end does.
+`start` and `end` are RFC3339. `limit` defaults to 20 and stops at 200. `offset` defaults to 0. `sort` is `bytes` (total volume, the default) or `flows`. On a single-tailnet install the `tailnet` parameter can be omitted. With several tailnets, pass the same id the other data routes use. Optional `q` narrows both rankings before paging, with the traffic graph's text search rules (not CIDR or `port:`): `tag:x`, `ip:x`, `user@x` for the owner login (including the creator login recorded for a tagged device), or a case-insensitive substring of a device name, owner email, address, or tag. A pair matches when either end does.
 
 A talker is one device. The row has `nodeId`, `hostname`, `owner`, `txBytes`, `rxBytes`, `totalBytes`, and `flowCount`. `nodeId` is the canonical device id, and rows stored under another id for the same device (a legacy numeric id or an address) are merged into it on the page. `hostname` and `owner` come from the device list, falling back to the stored flow-log name; `127.3.3.40` is labeled `DERP relay`. A pair row has `srcNodeId`, `srcHostname`, `srcOwner`, `dstNodeId`, `dstHostname`, `dstOwner`, the same byte fields, and `flowCount`. Physical (WireGuard transport) traffic is left out unless `trafficTypes` includes `physical`. Rows are ordered by the sort field descending, then by id. `metadata.hasMore` is true when a later page exists.
 
@@ -418,9 +469,9 @@ An hour that sits fully inside the window is read from the hourly rollup (`node_
 
 ### New connections
 
-`GET /api/analytics/new-pairs` lists directed pairs that appear in the selected window and do not appear in the lookback immediately before it. `lookback` defaults to `7d`. It also accepts `24h`, `30d`, or any duration from `1h` through `90d`. `limit`, `offset`, `start`, `end`, `tailnet`, and `trafficTypes` match the ranked pair route. Rows are ordered by first seen, newest first, then by volume. There is no alert. The MCP `new_connections` tool reads this route, and the Me tab shows new connections for your own devices. There's no separate New tab anymore; old `/new` links open Analytics with the same query string.
+`GET /api/analytics/new-pairs` lists directed pairs that appear in the selected window and do not appear in the lookback immediately before it. `lookback` defaults to `7d`. It also accepts `24h`, `30d`, or any duration from `1h` through `90d`. `limit`, `offset`, `start`, `end`, `tailnet`, and `trafficTypes` match the ranked pair route. Rows are ordered by first seen, newest first, then by volume. Rows stored under a device's address or older id count as that device. There is no alert. The MCP `new_connections` tool reads this route, and the Me tab shows new connections for your own devices. There's no separate New tab anymore; old `/new` links open Analytics with the same query string.
 
-`metadata.lookbackStart` is where the lookback begins. `metadata.dataStart` is the earliest stored minute and is left out when nothing is stored. `metadata.lookbackComplete` is false when stored data starts after `lookbackStart`. A pair last seen before the data starts then shows up as new, and the page says so.
+`metadata.lookbackStart` is where the lookback begins. `metadata.dataStart` is the earliest stored minute and is left out when nothing is stored. `metadata.lookbackComplete` is false when stored data starts after `lookbackStart` or the lookback overlaps time that is not ingested yet. A pair last seen in the missing time then shows up as new, and the page says so.
 
 Physical traffic is left out unless `trafficTypes` includes `physical`. A DERP address is labeled `DERP relay`. Complete hours are read from `node_pair_hours`.
 
@@ -432,7 +483,7 @@ Physical traffic is left out unless `trafficTypes` includes `physical`. A DERP a
 
 ### Me
 
-`GET /api/analytics/me` is the signed-in viewer's devices, traffic, per-device timelines, top peers, and new connections. The login is the request identity from WhoIs or the trusted proxy headers. No request parameter sets it. `me=1` on the talker, pair, new-pair, and device-timeline routes uses that same login and compares it in full, including a tagged device's creator login. On the talker and pair routes, `q` then narrows the viewer's own devices. Devices are listed busiest first. Top peers leave out the viewer's own devices and peers with no bytes. New connections leave out a device talking to itself, but keep one between two of the viewer's devices. The response `metadata` carries the same `lookbackStart`, `dataStart`, and `lookbackComplete` fields as `/api/analytics/new-pairs` for `newPairs`. Without a login the route is unauthorized, and the Me tab is not shown. When a login is known, `/` opens Me unless the address has query parameters or the viewer already chose another tab. That choice is stored in `tsflow-last-tab`.
+`GET /api/analytics/me` is the signed-in viewer's devices, traffic, per-device timelines, top peers, and new connections. The login is the request identity from WhoIs or the trusted proxy headers. No request parameter sets it. `me=1` on the talker, pair, new-pair, and device-timeline routes uses that same login and compares it in full, including a tagged device's creator login. On the talker and pair routes, `q` then narrows the viewer's own devices. Devices are listed busiest first. Top peers leave out the viewer's own devices and peers with no bytes. New connections leave out a device talking to itself, but keep one between two of the viewer's devices. The response `metadata` carries the same `lookbackStart`, `dataStart`, and `lookbackComplete` fields as `/api/analytics/new-pairs` for `newPairs`. Without a login the route is unauthorized, and the Me tab is not shown. When a login is known, `/` opens Me unless the address has query parameters or the viewer already chose another tab. On a first visit, a viewer who owns no devices on the tailnet stays on Traffic. That choice is stored in `tsflow-last-tab`.
 
 ### Configuration audit logs
 
@@ -525,14 +576,14 @@ Claude's "Add custom connector" setting connects from Anthropic's cloud rather t
 | --- | --- |
 | `whoami` | Who the tools run as: login, groups, permitted tailnets, and what `scope=mine` keeps |
 | `list_tailnets` | Which tailnets you can query, with poller status |
-| `search_devices` | Find devices by name, hostname, IP, tag, or owner login |
+| `search_devices` | Find devices by name, hostname, IP, tag, or owner login, in one tailnet or across all permitted tailnets |
 | `get_device` | One device by id, name, or IP, with tags and owner |
 | `top_talkers` | Busiest devices over a window, by bytes or flows |
 | `top_pairs` | Busiest device pairs over a window |
 | `flows_between` | Bytes, protocols, and ports between two devices, IPs, or CIDRs |
-| `device_peers` | Who one device talks to most |
-| `device_timeline` | One device's bytes over time, split by traffic type |
-| `new_connections` | Pairs first seen in the window and absent from the lookback before it |
+| `device_peers` | Who one device or flow address talks to most |
+| `device_timeline` | One device's or flow address's bytes over time, split by traffic type |
+| `new_connections` | Pairs first seen in the window and absent from the lookback before it, with bytes and first-seen time |
 | `stats_overview` | Network-wide protocol, traffic-type, flow, and pair totals |
 | `audit_search` | Configuration audit log search (only with audit logs on and for audit viewers) |
 | `audit_overview` | Audit totals by category, busiest times, policy edits, keys and settings (same condition) |
@@ -540,6 +591,12 @@ Claude's "Add custom connector" setting connects from Anthropic's cloud rather t
 | `user_last_login` | A user's last device, console and web logins (same condition) |
 
 Every tool is marked read-only and reads stored rollups. `start` and `end` take RFC3339 (`2026-01-02T15:04:05Z`) or a time relative to now (`now-2h`, `2h ago`, `last 24h`, `last week`). Windows default to the last hour and stop at 7 days. `lookback` takes durations like `24h`, `3d`, or `1w`, up to 7 days. Lists default to 20 rows, stop at 100 per page, and page with `offset` up to 1000. Physical transport is excluded unless `trafficTypes` includes `physical`. DERP relays are labeled `DERP relay`. Pass `tailnet` when more than one tailnet is configured.
+
+`flows_between`, `device_peers` and `device_timeline` also accept endpoints that exist only in flows, such as a subnet address or a node id from `top_talkers`, when the view is unscoped. A hostname that matches nothing is an error. A CIDR in `flows_between` covers up to 64 devices or addresses. `portsTruncated` marks a flow whose `ports` list is incomplete: only the 20 busiest ports per pair are kept. `device_timeline` uses one-minute buckets up to 2 hours and hourly buckets beyond, and `bucketSeconds` reports the size used. `new_connections` lists the newest pairs first.
+
+`top_talkers`, `top_pairs`, `flows_between` and `device_peers` take `port`, `tag` and `user` filters, and `new_connections` takes `tag` and `user`. `tag` and `user` match a device's tag or owner login exactly, ignoring case. `user` alone covers only untagged devices, since a tagged device's login is just whoever registered it; with `tag`, `user` narrows to the tagged devices that login registered. A pair or flow matches when either end does; `device_peers` filters the peers. `port` keeps only traffic on that service port, and byte counts cover that port alone. Flows are not counted per port, so `flowCount` is then an upper bound and `sort=flows` is refused. Ports have no index, so keep port queries to short windows on busy tailnets; a query matching too many pairs is refused. A port outside a pair's 20 busiest in a minute can be missed, and anonymized exit traffic has no ports, which `warning` points out when such traffic exists in the window.
+
+`search_devices` with `allTailnets: true` searches every tailnet the caller is granted and names each device's `tailnet`. A tailnet whose devices could not be listed appears in `unavailableTailnets`.
 
 Identity autoscope is only the initial device view, the same way the UI starts. Device tools take `scope`: `mine` or `all`. When autoscope is `user` or `groups`, the default is `mine` and results match that filter. `scope=all` clears it and returns every device in the permitted tailnets. `list_tailnets` and `stats_overview` stay tailnet-wide, matching the REST routes.
 
@@ -556,7 +613,7 @@ Things to ask once it's connected: "what were the top talkers in the last 2h?", 
 - Whatever a tool returns (hostnames, owner logins, tags, traffic volumes) goes to the model your client uses. Device names and tags come from your tailnet, so treat them as untrusted text.
 - The health port used with `TSFLOW_SERVE` does not expose `/mcp`.
 
-Raw flow-log endpoints are deprecated because raw events are not retained: use `/api/flow-logs/aggregated` for historical traffic. The legacy `/api/flow-logs` and `/api/devices/:deviceId/flows` routes return `410 Gone` with the replacement endpoint.
+Raw flow-log endpoints are deprecated because raw events are not retained: use `/api/flow-logs/aggregated` for historical traffic. Add `trafficTypes` to limit it to some types, or `graph=auto` to get a grouped graph for large tailnets (see [docs/large-graphs.md](docs/large-graphs.md#grouping-on-the-server)). The legacy `/api/flow-logs` and `/api/devices/:deviceId/flows` routes return `410 Gone` with the replacement endpoint.
 
 Mount a volume to persist data: `-v tsflow_data:/app/data`
 

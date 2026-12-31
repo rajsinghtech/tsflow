@@ -78,7 +78,7 @@ func (h *Handlers) GetViewerSummary(c *gin.Context) {
 	if !ok {
 		return
 	}
-	startTime, endTime, err := h.parseTimeRange(c)
+	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -110,6 +110,7 @@ func (h *Handlers) GetViewerSummary(c *gin.Context) {
 	}
 	h.markViewerOnline(tn, devices)
 
+	lookbackStart, dataStart, lookbackComplete := h.lookbackCoverage(ctx, tn.id, startTime, lookback)
 	pairs, _, err := h.store.ListNewPairs(ctx, tn.id, startTime, endTime, database.NewPairQuery{
 		Lookback:     lookback,
 		Limit:        20,
@@ -129,7 +130,6 @@ func (h *Handlers) GetViewerSummary(c *gin.Context) {
 		pairs = []database.NewPair{}
 	}
 	labelNewPairs(pairs)
-	lookbackStart, dataStart, lookbackComplete := h.lookbackCoverage(ctx, tn.id, startTime, lookback)
 
 	var traffic database.TrafficByteTotal
 	var flows int64
@@ -201,7 +201,7 @@ func (h *Handlers) GetViewerSummary(c *gin.Context) {
 		"timelines": timelines,
 		"peers":     peers,
 		"newPairs":  pairs,
-		"metadata": gin.H{
+		"metadata": withHourlyOnly(c, gin.H{
 			"start":        startTime,
 			"end":          endTime,
 			"tailnet":      tn.id,
@@ -211,7 +211,7 @@ func (h *Handlers) GetViewerSummary(c *gin.Context) {
 			"lookbackStart":    lookbackStart,
 			"dataStart":        dataStart,
 			"lookbackComplete": lookbackComplete,
-		},
+		}),
 	})
 }
 

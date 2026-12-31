@@ -36,9 +36,14 @@ export const highlightedEdgeIds = derived([uiStore, filteredEdges], ([$ui, $edge
 				highlighted.add(edge.id);
 			}
 		});
-	} else if ($ui.selectedEdgeId) {
+	} else if ($ui.selectedEdgeId && $edges.some((edge) => edge.id === $ui.selectedEdgeId)) {
 		highlighted.add($ui.selectedEdgeId);
 	}
 
 	return highlighted;
 });
+
+// The graph dims around a selection only when that selection is on it. A
+// link can name a device with no traffic in the window. Every visible node
+// has at least one edge.
+export const selectionOnGraph = derived(highlightedEdgeIds, ($edges) => $edges.size > 0);

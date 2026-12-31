@@ -10,6 +10,8 @@
 		timelineViewDomain
 	} from './time-window';
 	import { pollFailure } from './poll-health';
+	import { backlogDetail, hourlyNote, unfilledSpan } from './range-coverage';
+	import { hourlyUntilMs, hourlyWindow } from '#lib/utils/hourly-only';
 	import { formatStamp, type TimeZoneMode } from './time-range-url';
 
 	let { zone }: { zone: TimeZoneMode } = $props();
@@ -29,9 +31,11 @@
 
 	// The chart reads minute buckets when the view is short enough, otherwise
 	// the hourly overview. Both are bucketed aggregates, never per-flow rows.
+	const backlog = $derived(unfilledSpan(source.pollerStatus));
+	const hourly = $derived(hourlyNote(hourlyWindow(selectionStart, selectionEnd, hourlyUntilMs(source.dataRange), reportedStart), zone));
 	$effect(() => {
 		if (!ready) return;
-		loadTrafficDetail(view.start, view.end, coverage.end);
+		loadTrafficDetail(view.start, view.end, coverage.end, backlog);
 	});
 	const detail = $derived($trafficDetail);
 	const chartPoints = $derived(
@@ -119,6 +123,14 @@
 			<span>{formatStamp(new Date(view.start), zone)}</span>
 			<span>{formatStamp(new Date(view.end), zone)}</span>
 		</div>
+		{#if hourly}
+			<p class="text-[11px] text-muted-foreground" data-testid="hourly-only-detail">{hourly.detail}</p>
+		{/if}
+		{#if backlog}
+			<p class="text-[11px] text-amber-600 dark:text-amber-400" data-testid="backlog-detail">
+				Backlog replaying. {backlogDetail(backlog, zone)}
+			</p>
+		{/if}
 		<div class="pt-1">
 			<div class="mb-0.5 text-[10px] text-muted-foreground">Coverage</div>
 			<TrafficBrush

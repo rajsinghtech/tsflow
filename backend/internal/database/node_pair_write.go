@@ -312,6 +312,10 @@ func upsertNodePairsTx(ctx context.Context, tx *sql.Tx, tailnetID string, aggreg
 		merged = append(merged, rows[i])
 	}
 	rows = merged
+	ahead, err := aheadHourSet(ctx, tx, tailnetID, rows[0].bucket, rows[len(rows)-1].bucket)
+	if err != nil {
+		return err
+	}
 
 	var selectStmt, updateStmt *sql.Stmt
 	defer func() {
@@ -359,12 +363,25 @@ func upsertNodePairsTx(ctx context.Context, tx *sql.Tx, tailnetID string, aggreg
 	}()
 
 	var deltas []hourDelta
+	hourlyUntil, err := readHourlyUntil(ctx, tx, tailnetID)
+	if err != nil {
+		return err
+	}
 	for start := 0; start < len(rows); {
 		end := start
 		for end < len(rows) && rows[end].bucket == rows[start].bucket {
 			end++
 		}
 		bucket := rows[start].bucket
+		if bucket < hourlyUntil {
+			// Only the hourly rows are left here.
+			touches.add(bucket)
+			for i := start; i < end; i++ {
+				deltas = append(deltas, rows[i].hourDelta())
+			}
+			start = end
+			continue
+		}
 		existing, err := existingPairKeys(ctx, tx, tailnetID, bucket)
 		if err != nil {
 			return err
@@ -402,16 +419,9 @@ func upsertNodePairsTx(ctx context.Context, tx *sql.Tx, tailnetID string, aggreg
 			// A minute that is already inside the rollup has to take the same
 			// delta. The row is the source of truth either way; this keeps the
 			// hour equal to the sum of its minutes.
-			if bucket <= mark {
+			if bucket <= mark || ahead[floorHour(bucket)] {
 				touches.add(bucket)
-				deltas = append(deltas, hourDelta{
-					bucket: bucket,
-					src:    r.src, dst: r.dst, traffic: r.traffic,
-					tx: r.tx, rx: r.rx, txPkts: r.txPkts, rxPkts: r.rxPkts,
-					flows: r.flows, directional: r.directional,
-					protocols: r.protocols, protocolBytes: r.protocolBytes, ports: r.ports,
-					txPorts: r.txPorts, rxPorts: r.rxPorts, txProto: r.txProtocolBytes, rxProto: r.rxProtoBy,
-				})
+				deltas = append(deltas, r.hourDelta())
 			}
 		}
 		if err := flush(); err != nil {
@@ -438,4 +448,15 @@ func updateStoredPair(ctx context.Context, stmt *sql.Stmt, tailnetID string, sp 
 		return fmt.Errorf("failed to update node pair: %w", err)
 	}
 	return nil
+}
+
+func (r *pairRow) hourDelta() hourDelta {
+	return hourDelta{
+		bucket: r.bucket,
+		src:    r.src, dst: r.dst, traffic: r.traffic,
+		tx: r.tx, rx: r.rx, txPkts: r.txPkts, rxPkts: r.rxPkts,
+		flows: r.flows, directional: r.directional,
+		protocols: r.protocols, protocolBytes: r.protocolBytes, ports: r.ports,
+		txPorts: r.txPorts, rxPorts: r.rxPorts, txProto: r.txProtocolBytes, rxProto: r.rxProtoBy,
+	}
 }

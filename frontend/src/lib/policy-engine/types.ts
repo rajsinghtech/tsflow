@@ -6,6 +6,7 @@ export interface TailnetPolicy {
   grants?: GrantRule[];
   acls?: AclRule[];
   ssh?: SshRule[];
+  defaultSrcPosture?: string[];
 }
 
 export interface GrantRule {
@@ -21,7 +22,11 @@ export interface AclRule {
   action: string;
   src: string[];
   dst: string[];
-  proto?: string;
+  proto?: string | number;
+  srcPosture?: string[];
+  /** Legacy names of src and dst. */
+  users?: string[];
+  ports?: string[];
 }
 
 export interface SshRule {
@@ -95,6 +100,17 @@ export interface PolicyGraph {
   edges: GraphEdge[];
   nodeIdsBySelector: Record<string, string[]>;
   warnings: PolicyWarning[];
+  /** Definitions the matcher needs that relation edges cannot express. */
+  definitions?: PolicyDefinitions;
+}
+
+export interface PolicyDefinitions {
+  groups: Record<string, string[]>;
+  hosts: Record<string, string>;
+  ipsets: Record<string, string[]>;
+  defaultSrcPosture: string[];
+  /** Neither acls nor grants is present, so Tailscale allows all traffic. */
+  defaultAllowAll: boolean;
 }
 
 export type WarningCode =
@@ -130,6 +146,8 @@ export interface AccessMatch {
   edgeId: string;
   edgeType: AccessEdgeKind;
   ruleRef: RuleRef;
+  /** The rule reaches only some of the devices or addresses asked about. */
+  partialCoverage?: boolean;
 }
 
 export interface QueryResult {
@@ -139,4 +157,12 @@ export interface QueryResult {
   touchedNodeIds: string[];
   touchedEdgeIds: string[];
   warnings: PolicyWarning[];
+  /** Selectors that could not be evaluated. Non-empty means a partial result. */
+  unevaluated?: UnevaluatedSelector[];
+  defaultAllowAll?: boolean;
+}
+
+export interface UnevaluatedSelector {
+  selector: string;
+  reason: string;
 }

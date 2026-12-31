@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { matchPolicyRulesForEdge } from './policy-traffic-matcher';
+import { evaluatePolicyForEdge } from './policy-traffic-matcher';
+import { makeEndpoint, PolicyModel } from '#lib/policy-engine/selectors';
 import type { AccessEdgeMeta, GraphEdge, PolicyGraph } from '#lib/policy-engine/types';
 import type { NetworkLink, NetworkLog, TrafficEntry } from '#lib/types';
 import { processNetworkLogs } from '#lib/utils/network-processor';
@@ -34,7 +35,26 @@ function policyContext(...edges: GraphEdge[]) {
 		nodeIdsBySelector: {},
 		warnings: []
 	};
-	return { graph, groupMap: new Map<string, string[]>(), deviceContext: new Map() };
+	return { graph };
+}
+
+function matchPolicyRulesForEdge(
+	edge: NetworkLink,
+	context: { graph: PolicyGraph },
+	srcTags: string[],
+	srcUser: string | undefined,
+	dstTags: string[],
+	dstUser: string | undefined,
+	srcIps: string[] = [],
+	dstIps: string[] = []
+) {
+	return evaluatePolicyForEdge(
+		edge,
+		context.graph,
+		new PolicyModel(context.graph),
+		makeEndpoint({ tags: srcTags, user: srcUser, ips: srcIps }),
+		makeEndpoint({ tags: dstTags, user: dstUser, ips: dstIps })
+	).matches;
 }
 
 function link(overrides: Partial<NetworkLink> = {}): NetworkLink {
@@ -134,28 +154,16 @@ describe('directional policy matching', () => {
 		expect(matches[0]).toMatchObject({ source: TARGET_TAG, target: SOURCE_TAG });
 	});
 
-	it('matches a tag owner selector from device policy context', () => {
+	it('does not match a tag owner selector for a tagged device', () => {
 		const owner = 'alice@example.com';
-		const context = policyContext(accessEdge(owner, TARGET_TAG, { ip: ['tcp:443'] }));
-		context.deviceContext.set('10.0.0.1', {
-			groups: [],
-			tagOwners: [owner],
-			autogroups: []
-		});
-
-		const matches = matchPolicyRulesForEdge(
-			link(),
-			context,
-			[],
-			undefined,
-			[TARGET_TAG],
-			undefined,
-			['10.0.0.1'],
-			['10.0.0.2']
+		const context = policyContext(
+			{ id: 'owns:0', type: 'owns-tag', source: owner, target: SOURCE_TAG },
+			accessEdge(owner, TARGET_TAG, { ip: ['tcp:443'] })
 		);
 
-		expect(matches).toHaveLength(1);
-		expect(matches[0]).toMatchObject({ source: owner, target: TARGET_TAG });
+		const matches = matchPolicyRulesForEdge(link(), context, [SOURCE_TAG], owner, [TARGET_TAG], undefined, ['100.64.0.1'], ['100.64.0.2']);
+
+		expect(matches).toEqual([]);
 	});
 
 	it('keeps legacy aggregate links on their original source-to-target behavior', () => {

@@ -78,6 +78,9 @@ type SQLiteStore struct {
 	// disables it. Set by SetClosedHourCacheBytes before the store is used.
 	hourCache *closedHourCache
 
+	// tiered is set once any tailnet may have an hourly-only tier.
+	tiered atomic.Bool
+
 	// closedHourSem bounds parallel closed-hour reads across requests.
 	closedHourOnce sync.Once
 	closedHourSem  chan struct{}
@@ -230,6 +233,9 @@ func (s *SQLiteStore) Init(ctx context.Context) error {
 	if err := s.ensureHourRollupSchema(ctx); err != nil {
 		return err
 	}
+	if err := s.ensureTierSchema(ctx); err != nil {
+		return err
+	}
 	// Repair legacy protocol totals after the tailnet rewrite so every row
 	// already has a tailnet id. Databases that finished this pass skip it.
 	// Hour rollups run after that repair so a rolled hour stores the same
@@ -358,6 +364,7 @@ func (s *SQLiteStore) ensureBackfillState(ctx context.Context) error {
 			protocol_bytes_bucket INTEGER NOT NULL DEFAULT -1,
 			hour_rollup_bucket INTEGER NOT NULL DEFAULT -1,
 			hour_rollup_legacy INTEGER NOT NULL DEFAULT 0,
+			hour_rollup_floor INTEGER NOT NULL DEFAULT 0,
 			completed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		) WITHOUT ROWID
 	`)
@@ -382,6 +389,7 @@ func (s *SQLiteStore) ensureBackfillState(ctx context.Context) error {
 	}{
 		{name: "hour_rollup_bucket", ddl: `ALTER TABLE backfill_state ADD COLUMN hour_rollup_bucket INTEGER NOT NULL DEFAULT -1`},
 		{name: "hour_rollup_legacy", ddl: `ALTER TABLE backfill_state ADD COLUMN hour_rollup_legacy INTEGER NOT NULL DEFAULT 0`},
+		{name: "hour_rollup_floor", ddl: `ALTER TABLE backfill_state ADD COLUMN hour_rollup_floor INTEGER NOT NULL DEFAULT 0`},
 	} {
 		exists, err := s.columnExists(ctx, "backfill_state", column.name)
 		if err != nil {
@@ -526,7 +534,7 @@ func (s *SQLiteStore) backfillProtocolBytesTailnet(ctx context.Context, tailnetI
 			return err
 		}
 	}
-	if err := s.markProtocolBackfill(ctx, tx, tailnetID, maxBucket.Int64); err != nil {
+	if err := s.markProtocolBackfillKeepingAhead(ctx, tx, tailnetID, maxBucket.Int64); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

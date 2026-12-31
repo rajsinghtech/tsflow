@@ -1,4 +1,5 @@
-import { nodeMatchesSearch, type SearchableNode } from './node-search';
+import { cidrAddresses, nodeMatchesSearch, type SearchableNode } from './node-search';
+import { cidrContains, parseCidr, parsePortQuery, portMatches, type Cidr, type PortQuery } from './search-query';
 
 export interface IndexedSearchNode extends SearchableNode {
 	id: string;
@@ -10,6 +11,8 @@ interface PreparedNode {
 	logins: string[];
 	names: string[];
 	ips: string[];
+	addresses: string[];
+	ports: Set<number>;
 }
 
 export interface NodeSearchIndex {
@@ -25,7 +28,9 @@ export function buildNodeSearchIndex(nodes: readonly IndexedSearchNode[]): NodeS
 			tags: tagsOf(node),
 			logins: loginsOf(node),
 			names: namesOf(node),
-			ips: (node.ips ?? []).map((ip) => ip.toLowerCase())
+			ips: (node.ips ?? []).map((ip) => ip.toLowerCase()),
+			addresses: cidrAddresses(node),
+			ports: node.incomingPorts ?? new Set()
 		}))
 	};
 }
@@ -36,13 +41,17 @@ export function searchNodeIds(index: NodeSearchIndex, query: string): Set<string
 	const q = query.toLowerCase().trim();
 	if (!q) return null;
 	const ids = new Set<string>();
+	const ports = parsePortQuery(q);
+	const cidr = ports ? null : parseCidr(q.startsWith('ip:') ? q.slice(3) : q);
 	for (const node of index.nodes) {
-		if (preparedMatches(node, q)) ids.add(node.id);
+		if (preparedMatches(node, q, ports, cidr)) ids.add(node.id);
 	}
 	return ids;
 }
 
-function preparedMatches(node: PreparedNode, q: string): boolean {
+function preparedMatches(node: PreparedNode, q: string, ports: PortQuery | null, cidr: Cidr | null): boolean {
+	if (ports) return portMatches(ports, node.ports);
+	if (cidr) return node.addresses.some((ip) => cidrContains(cidr, ip));
 	if (q.startsWith('tag:')) {
 		const tagSearch = q.slice(4);
 		if (!tagSearch) return node.tags.length > 0;

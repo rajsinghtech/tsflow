@@ -147,8 +147,12 @@ func (s *SQLiteStore) commitObjectIngest(ctx context.Context, tailnetID string, 
 	if err != nil {
 		return fmt.Errorf("failed to determine whether object was newly ingested: %w", err)
 	}
+	upsertMetadata := upsertNodeMetadataTx
+	if result.OlderMetadata {
+		upsertMetadata = fillNodeMetadataTx
+	}
 	if rows == 0 {
-		if err := upsertNodeMetadataTx(ctx, tx, tailnetID, result.NodeMetadata); err != nil {
+		if err := upsertMetadata(ctx, tx, tailnetID, result.NodeMetadata); err != nil {
 			return err
 		}
 		if err := recordObjectMetadataTx(ctx, tx, tailnetID, result.Key, nodeMetadataIDs(result.NodeMetadata)); err != nil {
@@ -157,7 +161,7 @@ func (s *SQLiteStore) commitObjectIngest(ctx context.Context, tailnetID string, 
 		return s.commitWrite(tx, tailnetID)
 	}
 
-	if err := upsertNodeMetadataTx(ctx, tx, tailnetID, result.NodeMetadata); err != nil {
+	if err := upsertMetadata(ctx, tx, tailnetID, result.NodeMetadata); err != nil {
 		return err
 	}
 	if err := recordObjectMetadataTx(ctx, tx, tailnetID, result.Key, nodeMetadataIDs(result.NodeMetadata)); err != nil {
@@ -409,7 +413,10 @@ func (s *SQLiteStore) GetBandwidth(ctx context.Context, tailnetID string, start,
 		return nil, fmt.Errorf("invalid time range: start (%v) must be before end (%v)", start, end)
 	}
 
-	bs := resolveBucketSize(endUnix - startUnix)
+	startUnix, endUnix, bs, err := s.tieredBuckets(ctx, s.db, tailnetID, startUnix, endUnix, resolveBucketSize(endUnix-startUnix))
+	if err != nil {
+		return nil, err
+	}
 	query := fmt.Sprintf(`
 		SELECT (bucket / %d) * %d AS b, SUM(tx_bytes), SUM(rx_bytes)
 		FROM bandwidth
@@ -454,6 +461,9 @@ func (s *SQLiteStore) GetBandwidthByTrafficTypes(ctx context.Context, tailnetID 
 	bs := resolveBucketSize(endUnix - startUnix)
 	plan, err := s.hourPlan(ctx, s.db, tailnetID, startUnix, endUnix, bs)
 	if err != nil {
+		return nil, err
+	}
+	if startUnix, endUnix, bs, err = s.tieredBuckets(ctx, s.db, tailnetID, startUnix, endUnix, bs); err != nil {
 		return nil, err
 	}
 	placeholders := strings.TrimRight(strings.Repeat("?,", len(trafficTypes)), ",")
@@ -516,6 +526,20 @@ func (s *SQLiteStore) GetNodeBandwidth(ctx context.Context, tailnetID string, st
 // GetNodeBandwidthByTrafficTypes is GetNodeBandwidth limited to the requested
 // traffic types. An empty list keeps the default, which omits physical.
 func (s *SQLiteStore) GetNodeBandwidthByTrafficTypes(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string) ([]BandwidthBucket, error) {
+	rows, _, err := s.GetNodeBandwidthBucketed(ctx, tailnetID, start, end, nodeID, trafficTypes, 0)
+	return rows, err
+}
+
+// GetNodeBandwidthBucketed is GetNodeBandwidthByTrafficTypes grouped by
+// bucketSeconds. Zero picks the size from the window length. It also
+// returns the bucket size the read used, which can be coarser than asked.
+func (s *SQLiteStore) GetNodeBandwidthBucketed(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string, bucketSeconds int64) ([]BandwidthBucket, int64, error) {
+	var used int64
+	rows, err := s.nodeBandwidth(ctx, tailnetID, start, end, nodeID, trafficTypes, bucketSeconds, &used)
+	return rows, used, err
+}
+
+func (s *SQLiteStore) nodeBandwidth(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string, bucketSeconds int64, used *int64) ([]BandwidthBucket, error) {
 	if err := checkTailnetID(tailnetID); err != nil {
 		return nil, err
 	}
@@ -528,9 +552,15 @@ func (s *SQLiteStore) GetNodeBandwidthByTrafficTypes(ctx context.Context, tailne
 	// Derive node bandwidth from normalized node_pairs rather than the legacy
 	// bandwidth_by_node table. This keeps historical self-flows from appearing
 	// as both TX and RX after the self-flow accounting fix.
-	bs := resolveBucketSize(endUnix - startUnix)
+	bs := bucketSeconds
+	if bs <= 0 {
+		bs = resolveBucketSize(endUnix - startUnix)
+	}
 	plan, err := s.hourPlan(ctx, s.db, tailnetID, startUnix, endUnix, bs)
 	if err != nil {
+		return nil, err
+	}
+	if startUnix, endUnix, bs, err = s.tieredBuckets(ctx, s.db, tailnetID, startUnix, endUnix, bs); err != nil {
 		return nil, err
 	}
 	typeClause, typeArgs := countedTrafficClause(trafficTypes)
@@ -598,6 +628,7 @@ func (s *SQLiteStore) GetNodeBandwidthByTrafficTypes(ctx context.Context, tailne
 		args = append(args, typeArgs...)
 		args = append(args, nodeID)
 	}
+	*used = bs
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -654,6 +685,9 @@ func (s *SQLiteStore) GetTrafficStats(ctx context.Context, tailnetID string, sta
 	bs := resolveBucketSize(endUnix - startUnix)
 	plan, err := s.hourPlan(ctx, s.db, tailnetID, startUnix, endUnix, bs)
 	if err != nil {
+		return nil, err
+	}
+	if startUnix, endUnix, bs, err = s.tieredBuckets(ctx, s.db, tailnetID, startUnix, endUnix, bs); err != nil {
 		return nil, err
 	}
 	pairFrom := "node_pairs"
@@ -837,12 +871,30 @@ func (s *SQLiteStore) queryTrafficStatsFromNodePairs(ctx context.Context, tailne
 	s.noteDerivedStatsRead(ranges)
 
 	bs := resolveBucketSize(endUnix - startUnix)
+	if until, err := s.hourlyUntil(ctx, tx, tailnetID); err != nil {
+		return nil, err
+	} else if until > startUnix {
+		bs = max(bs, hourSeconds)
+		widened := make([][2]int64, 0, len(ranges))
+		for _, r := range ranges {
+			lo, hi := widenToHours(r[0], r[1], until)
+			if n := len(widened); n > 0 && lo <= widened[n-1][1] {
+				widened[n-1][1] = max(widened[n-1][1], hi)
+				continue
+			}
+			widened = append(widened, [2]int64{lo, hi})
+		}
+		ranges = widened
+	}
 	if bs >= hourSeconds {
-		mark, err := readHourMark(ctx, tx, tailnetID)
+		mark, floor, err := readHourBounds(ctx, tx, tailnetID)
 		if err != nil {
 			return nil, err
 		}
-		plan := combineHourPlans(ranges, mark, true)
+		plan, err := planAheadHours(ctx, tx, tailnetID, mark, combineHourPlans(ranges, mark, true).aboveFloor(floor))
+		if err != nil {
+			return nil, err
+		}
 		if plan.useHours() {
 			plan.legacy, err = readHourLegacy(ctx, tx, tailnetID)
 			if err != nil {

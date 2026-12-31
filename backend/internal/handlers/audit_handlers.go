@@ -60,6 +60,11 @@ func (g AuditGate) Allows(restricted bool, ident access.Identity) bool {
 	if !restricted {
 		return true
 	}
+	// Viewers name logins and groups of the default plane. The same name
+	// asserted on another plane is a different caller.
+	if ident.Plane != "" {
+		return false
+	}
 	if login := strings.ToLower(strings.TrimSpace(ident.Login)); login != "" {
 		if _, ok := g.viewers[login]; ok {
 			return true

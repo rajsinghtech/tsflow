@@ -7,12 +7,16 @@
 	import { viewerReady } from '#lib/stores/viewer-store';
 	import { Loader2 } from 'lucide-svelte';
 	import Header from '#lib/components/layout/Header.svelte';
+	import FlowsOff from '#lib/components/timeline/FlowsOff.svelte';
+	import { flowsDisabled } from '#lib/stores/flows-off';
 	import DeviceTimeline from '#lib/components/charts/DeviceTimeline.svelte';
 	import { dataSourceStore, filterStore, queryTimeWindow, viewerStore } from '#lib/stores';
 	import { pageRefresh } from '#lib/stores/live-mode';
 	import { selectedTailnetId } from '#lib/stores/tailnet-store';
 	import { tailscaleService } from '#lib/services';
 	import { formatBytes } from '#lib/utils';
+	import { deviceLink } from '#lib/utils/investigation-url';
+	import { trafficSearchFor } from '#lib/analytics/rank-query';
 
 	interface ViewerDevice {
 		nodeId: string;
@@ -128,7 +132,9 @@
 			</div>
 		</div>
 
-		{#if loading && devices.length === 0}
+		{#if $flowsDisabled}
+			<div class="flex py-16"><FlowsOff /></div>
+		{:else if loading && devices.length === 0}
 			<div class="flex justify-center py-16 text-muted-foreground">
 				<Loader2 class="h-5 w-5 animate-spin" />
 			</div>
@@ -186,7 +192,12 @@
 						<ul class="divide-y divide-border/60 text-sm">
 							{#each peers as peer}
 								<li class="flex items-center justify-between py-1">
-									<span class="truncate">{peer.hostname || peer.peerId}</span>
+									<button
+											type="button"
+											class="truncate text-left hover:underline"
+											title="Open on the traffic graph"
+											onclick={() => goto(deviceLink(window.location.search, peer.peerId, trafficSearchFor(peer.hostname, peer.peerId)))}
+										>{peer.hostname || peer.peerId}</button>
 									<span class="tabular-nums text-muted-foreground">{formatBytes(peer.totalBytes)}</span>
 								</li>
 							{/each}

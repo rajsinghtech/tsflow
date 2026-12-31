@@ -116,9 +116,9 @@ func (s TailnetSpec) setsObjectStoreFields() bool {
 
 func validateTailnetFlow(where string, spec TailnetSpec, global *Config) error {
 	switch spec.FlowBackend {
-	case "", FlowBackendAPI, FlowBackendS3, FlowBackendGCS:
+	case "", FlowBackendAPI, FlowBackendS3, FlowBackendGCS, FlowBackendOff:
 	default:
-		return fmt.Errorf("%s flow_backend must be api, s3, or gcs", where)
+		return fmt.Errorf("%s flow_backend must be api, s3, gcs, or off", where)
 	}
 	switch spec.ObjectStoreAuth {
 	case "", ObjectStoreAuthStatic, ObjectStoreAuthAWSDefault, ObjectStoreAuthGCSADC:
@@ -128,9 +128,9 @@ func validateTailnetFlow(where string, spec TailnetSpec, global *Config) error {
 	if !spec.hasFlowOverride() {
 		return nil
 	}
-	if spec.FlowBackend == FlowBackendAPI {
+	if spec.FlowBackend == FlowBackendAPI || spec.FlowBackend == FlowBackendOff {
 		if spec.setsObjectStoreFields() {
-			return fmt.Errorf("%s flow_backend api does not use bucket, region, endpoint, s3_auth, role_arn, or web_identity_token_file", where)
+			return fmt.Errorf("%s flow_backend %s does not use bucket, region, endpoint, s3_auth, role_arn, or web_identity_token_file", where, spec.FlowBackend)
 		}
 		return nil
 	}

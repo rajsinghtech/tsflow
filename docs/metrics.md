@@ -25,14 +25,31 @@ Every `tailnet` label is the tailnet id from `TSFLOW_TAILNETS_FILE`, or `default
 | `tsflow_poller_ingested_flow_logs_total` | counter | `tailnet` | Flow log rows ingested since start. |
 | `tsflow_poller_last_poll_flow_logs` | gauge | `tailnet` | Rows in the latest poll. |
 | `tsflow_poller_cursor_timestamp_seconds` | gauge | `tailnet` | Where the next poll starts. Missing before the first poll. |
+| `tsflow_poller_backlog_age_seconds` | gauge | `tailnet` | How long ago the oldest data still waiting to be ingested is. 0 when nothing is waiting. It covers deferred or unreadable objects, and time after the last successful poll once that is over 30 minutes ago. |
+| `tsflow_poller_pending_objects` | gauge | `tailnet` | Listed flow log objects waiting to be ingested. |
 | `tsflow_flow_newest_timestamp_seconds` | gauge | `tailnet` | Start of the newest stored minute. Missing when the tailnet has no data. |
 | `tsflow_poll_duration_seconds` | histogram | `tailnet`, `result` | Time per poll. `result` is `success` or `error`. |
+
+### Audit pollers
+
+Only with `TSFLOW_AUDIT_ENABLED`. Tailnets without an audit source have no series.
+
+| Metric | Type | Labels | What it is |
+|--------|------|--------|------------|
+| `tsflow_audit_up` | gauge | | 1 when audit ingest started, 0 when it failed to start. |
+| `tsflow_audit_poller_up` | gauge | `tailnet`, `backend` | 1 while the audit poll loop runs. |
+| `tsflow_audit_poller_last_success_timestamp_seconds` | gauge | `tailnet` | Unix time of the last successful audit poll, 0 before the first one. |
+| `tsflow_audit_poller_errors_total` | counter | `tailnet` | Failed audit polls since start. |
+| `tsflow_audit_poller_ingested_events_total` | counter | `tailnet` | Audit events ingested since start. |
+| `tsflow_audit_db_size_bytes` | gauge | | The audit SQLite file plus its `-wal` and `-shm` files. |
 
 ### Storage and startup
 
 | Metric | Type | What it is |
 |--------|------|------------|
 | `tsflow_db_size_bytes` | gauge | The SQLite file plus its `-wal` and `-shm` files. |
+| `tsflow_db_disk_free_bytes` | gauge | Free space on the filesystem holding the database. |
+| `tsflow_db_disk_size_bytes` | gauge | Size of that filesystem. |
 | `tsflow_db_init_duration_seconds` | gauge | Time the startup migrations and rollup backfills took. |
 | `tsflow_pair_row_counters_ready` | gauge | 0 while the per-minute pair row counters rebuild in the background after an upgrade, 1 when done. |
 | `tsflow_pair_row_counters_build_duration_seconds` | gauge | How long that rebuild took. 0 until it finishes. |
@@ -93,7 +110,7 @@ The top-N cutoffs keep the series count the same at 20 devices or 20,000: about 
 
 ## Grafana dashboard
 
-[`k8s/monitoring/tsflow-dashboard.json`](../k8s/monitoring/tsflow-dashboard.json) covers all of the above. It works with Grafana 10 and 11 and a Prometheus data source.
+[`k8s/monitoring/tsflow-dashboard.json`](../k8s/monitoring/tsflow-dashboard.json) covers most of the above. The backlog, audit and disk space metrics have no panels yet. It works with Grafana 10 and 11 and a Prometheus data source.
 
 ![tsflow Grafana dashboard](images/grafana-dashboard.png)
 
@@ -125,7 +142,7 @@ On Kubernetes with the Grafana sidecar (kube-prometheus-stack or the grafana Hel
 
 ## Alert examples
 
-[`k8s/monitoring/prometheusrule.yaml`](../k8s/monitoring/prometheusrule.yaml) has these and a few more as a `PrometheusRule`: poller down, stale flow logs, no successful poll, failing polls, 5xx share, metrics read errors and a stuck counter rebuild.
+[`k8s/monitoring/prometheusrule.yaml`](../k8s/monitoring/prometheusrule.yaml) has these and a few more as a `PrometheusRule`: poller down, stale flow logs, no successful poll, failing polls, an ingest backlog, audit ingest down or failing, a filling disk, 5xx share, metrics read errors and a stuck counter rebuild.
 
 ```yaml
 groups:
@@ -136,6 +153,17 @@ groups:
         # minute trails now by TSFLOW_POLL_DELAY plus the poll interval.
         expr: time() - tsflow_flow_newest_timestamp_seconds > 1800
         for: 10m
+      - alert: TsflowIngestBacklog
+        # Older data is still missing. During a backlog the newest data is
+        # ingested first, so TsflowFlowLogsStale stays quiet.
+        expr: tsflow_poller_backlog_age_seconds > 3600
+        for: 30m
+      - alert: TsflowAuditNoSuccessfulPoll
+        expr: time() - tsflow_audit_poller_last_success_timestamp_seconds > 1800
+        for: 30m
+      - alert: TsflowDiskFilling
+        expr: tsflow_db_disk_free_bytes / tsflow_db_disk_size_bytes < 0.15
+        for: 15m
       - alert: TsflowPollsFailing
         expr: increase(tsflow_poller_errors_total[30m]) > 3
       - alert: TsflowNoSuccessfulPoll

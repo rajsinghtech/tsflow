@@ -72,6 +72,8 @@ Audit data shows who did what, so it has its own permission:
 - With access control off, anyone who can reach tsflow can read it, the
   same as flow data.
 - A viewer's tailnet allowlist still applies.
+- With `TSFLOW_ACCESS_PLANE_HEADER`, only callers on the default plane (no
+  plane header) can read audit data.
 
 ## Storage
 
@@ -170,3 +172,22 @@ With MCP on, viewers allowed to read audit data also get:
 | `audit_overview` | Totals by category, failed count, the busiest hours or days, policy file edits, key lifecycles and changed settings for a time range |
 | `device_audit` | One device's summary (added, approved, logins, key expiry, tags, routes, removal) and its recent events |
 | `user_last_login` | A user's last device, console and web logins, the users API last seen, their devices, and what each time means |
+
+`audit_search` adds a unified `diff` from `old` to `new` for every policy
+file edit, and for any other event with a value longer than the 2,000
+bytes `old` and `new` show. `audit_overview` counts lines the same way. The diff is computed from the full values, with
+`linesAdded` and `linesRemoved`. When `diffTruncated` is true, call
+`audit_search` again with `eventId` and `diffOffset` set to
+`nextDiffOffset` to read the rest. `eventId` also opens any single event,
+such as one listed by `audit_overview`. A page with many diffs can end
+before `limit`; follow `nextCursor` as usual.
+
+`device_audit` takes a node id, hostname, name or IP in `nodeId`. A removed
+device is found by the name recorded in the audit log. When a current
+device reuses a removed device's name or address, the current one is shown
+and `warning` names the earlier one.
+
+An unknown category or device is an error. So is a tailnet with no audit
+source and no stored events, except that `user_last_login` still returns
+live API data there with a `warning`. When a tailnet's source was turned off but
+older events remain, the tools return them with a `warning`.

@@ -3,6 +3,8 @@
 	import { filterStore, uiStore } from '#lib/stores';
 	import type { TrafficType } from '#lib/types';
 	import { deviceScopeLabel, hasDeviceScope } from '#lib/utils/device-scope';
+	import { parsePortQuery } from '#lib/utils/search-query';
+	import { searchEscape } from '#lib/utils/search-keys';
 
 	// Traffic type options including exit node traffic
 	const trafficTypes: { value: TrafficType; label: string; defaultOn: boolean }[] = [
@@ -13,6 +15,7 @@
 	];
 
 	const selectedTrafficTypes = $derived(new Set($filterStore.trafficTypes));
+	const portQuery = $derived(parsePortQuery($filterStore.search));
 
 	function toggleTrafficType(type: string) {
 		const next = new Set($filterStore.trafficTypes);
@@ -86,10 +89,18 @@
 			<input
 				id="search-input"
 				type="text"
-				placeholder="Search devices, tag:k8s, ip:100..."
+				placeholder="Search devices, tag:k8s, port:443..."
 				class="w-full rounded-md border border-input bg-background py-2 pl-3 pr-8 text-sm pointer-coarse:min-h-11 pointer-coarse:pr-11 pointer-coarse:text-base"
 				value={$filterStore.search}
 				oninput={(e) => filterStore.setSearch(e.currentTarget.value)}
+				onkeydown={(e) => {
+					if (e.key !== 'Escape') return;
+					if (searchEscape(e.currentTarget.value) === 'clear') filterStore.restoreSearch('');
+					else e.currentTarget.blur();
+				}}
+				autocomplete="off"
+				spellcheck="false"
+				aria-keyshortcuts="/"
 			/>
 			{#if $filterStore.search}
 				<button
@@ -103,9 +114,18 @@
 				</button>
 			{/if}
 		</div>
+		{#if portQuery && portQuery.ranges.length === 0}
+			<p class="mt-1 text-xs text-destructive" role="status">Enter a port from 1 to 65535, such as port:443, port:80,443 or port:8000-8100.</p>
+		{:else if portQuery}
+			<p class="mt-1 text-xs text-muted-foreground" role="status">
+				Shows connections that used this port. Byte totals cover all of each connection's traffic. Only the 20 busiest ports of a connection are kept, so quieter ports can be missing.
+			</p>
+		{/if}
 		<ul class="mt-1 space-y-0.5 text-xs text-muted-foreground">
 			<li>• <span class="text-primary">tag:k8s</span> - Find devices with specific tags</li>
 			<li>• <span class="text-primary">ip:100.88</span> - Find devices by IP address</li>
+			<li>• <span class="text-primary">10.0.0.0/24</span> - Find addresses in a subnet</li>
+			<li>• <span class="text-primary">port:443</span> - Find connections by port</li>
 			<li>• <span class="text-primary">alice@example.com</span> - Find devices by user login</li>
 			<li>• <span class="text-primary">user@alice</span> - Find devices by part of a login</li>
 			<li>• Regular text searches device names, IPs, and tags</li>

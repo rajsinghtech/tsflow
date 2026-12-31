@@ -12,6 +12,7 @@ func TestPollerObserverAndMetricsSnapshot(t *testing.T) {
 	source, server := newTestObjectStore(t, []testObject{{key: key, body: []byte("{malformed\n")}}, 10)
 	poller, _ := newObjectStoreTestPoller(t, source, 10)
 	poller.config.InitialBackfill = time.Since(base)
+	poller.config.Retention = 0
 
 	var errs, oks int
 	poller.SetPollObserver(func(d time.Duration, err error) {

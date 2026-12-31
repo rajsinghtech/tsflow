@@ -334,21 +334,34 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 	// Metadata hydration repairs an auxiliary index for already-ingested
 	// objects. A stale or unreadable historical object must not prevent newer
 	// objects from being listed and ingested, so retain the error and continue.
-	if err := s.hydrateMissingMetadata(ctx, p); err != nil {
-		log.Printf("Warning: historical metadata hydration incomplete: %v", err)
+	// Finding those objects scans every node of every ingested object, and
+	// ingest writes metadata and its index together, so look once per start
+	// and again only while a repair is unfinished.
+	if !p.metadataChecked {
+		done, err := s.hydrateMissingMetadata(ctx, p)
+		if err != nil {
+			log.Printf("Warning: historical metadata hydration incomplete: %v", err)
+		}
+		p.metadataChecked = done
 	}
 
-	objects, err := s.listObjects(ctx, start.Add(-s.cfg.Lookback), end)
+	listFrom := start.Add(-s.cfg.Lookback)
+	if p.config.Retention > 0 {
+		// Rows older than retention are deleted by the next cleanup, and so
+		// is the ingested-object guard that keeps them from being re-read.
+		if oldest := end.Add(-p.config.Retention); listFrom.Before(oldest) {
+			listFrom = oldest
+		}
+	}
+	objects, err := s.listObjects(ctx, listFrom, end)
 	if err != nil {
 		return 0, 0, time.Time{}, err
 	}
 	if len(objects) == 0 {
+		p.catchUp.arrivalsSince(nil, nil, end.Add(-s.cfg.Lookback))
+		p.beginObjectBacklog(nil, nil, nil, end)
 		return 0, 0, end, nil
 	}
-	if len(objects) > s.cfg.MaxObjects {
-		log.Printf("Object-store poll found %d candidate objects; processing up to %d oldest un-ingested objects", len(objects), s.cfg.MaxObjects)
-	}
-
 	processedObjects := 0
 	processedFlows := 0
 	lastProcessed := start
@@ -357,23 +370,34 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 	// Select un-ingested objects after checking the ingestion guard. This keeps
 	// a timestamp-only cursor progressing even when more than MaxObjects share
 	// the same timestamp and the first page has already been seen.
-	selected := make([]flowObject, 0, minInt(len(objects), s.cfg.MaxObjects))
+	var pending []flowObject
+	// newestSeen is the newest ingested object. It comes from the listing,
+	// so it holds across restarts.
+	var newestSeen time.Time
 	for _, obj := range objects {
 		seen, err := p.store.IsObjectIngested(ctx, p.tailnetIDOrDefault(), obj.key)
 		if err != nil {
 			return processedObjects, processedFlows, lastProcessed, err
 		}
 		if seen {
+			newestSeen = obj.logTime
 			if obj.logTime.After(lastProcessed) {
 				lastProcessed = obj.logTime
 			}
 			continue
 		}
-		if len(selected) >= s.cfg.MaxObjects {
-			break
-		}
-		selected = append(selected, obj)
+		pending = append(pending, obj)
 	}
+	live := liveObjectShare(s.cfg.MaxObjects, p.catchUp.arrivalsSince(objects, pending, end.Add(-s.cfg.Lookback)))
+	selected, deferredAt := selectObjects(pending, s.cfg.MaxObjects, live)
+	if !deferredAt.IsZero() {
+		log.Printf("Object-store poll found %d un-ingested objects; processing the %d newest and %d oldest, resuming at %s",
+			len(pending), live, len(selected)-live, deferredAt.Format(time.RFC3339))
+	}
+	backlog := p.beginObjectBacklog(objects, pending, selected, end)
+	defer backlog.finish()
+	progress := 0
+	transientFailure := false
 
 	for _, obj := range selected {
 		objStarted := time.Now()
@@ -386,7 +410,7 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 			// budget. Authorization, server, and network errors do not, so an
 			// outage never drops data.
 			if permanentReadError(err) {
-				if attempts := s.recordReadFailure(obj.key); attempts >= maxObjectReadAttempts {
+				if attempts := s.recordReadFailure(obj.key, p.catchUp.running); attempts >= maxObjectReadAttempts {
 					log.Printf("Warning: giving up on object %s after %d failed reads; recording it with no flows: %v", obj.key, attempts, err)
 					if err := p.store.CommitObjectIngest(ctx, p.tailnetIDOrDefault(), database.ObjectIngestResult{
 						Key:          obj.key,
@@ -396,11 +420,15 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 						return processedObjects, processedFlows, lastProcessed, err
 					}
 					s.clearReadFailure(obj.key)
+					progress++
+					backlog.done(obj.key)
 					if obj.logTime.After(lastProcessed) {
 						lastProcessed = obj.logTime
 					}
 					continue
 				}
+			} else {
+				transientFailure = true
 			}
 			if firstReadErr == nil {
 				firstReadErr = fmt.Errorf("failed to read %s: %w", obj.key, err)
@@ -428,6 +456,7 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 			Size:          obj.size,
 			FlowCount:     len(flows),
 			NodeMetadata:  nodeMetadata,
+			OlderMetadata: obj.logTime.Before(newestSeen),
 			NodePairs:     nodePairs,
 			Bandwidth:     totalBandwidth,
 			NodeBandwidth: nodeBandwidth,
@@ -436,6 +465,9 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 			return processedObjects, processedFlows, lastProcessed, err
 		}
 		committed := time.Now()
+		if obj.logTime.After(newestSeen) {
+			newestSeen = obj.logTime
+		}
 		log.Printf("Object %s: flows=%d node_pairs=%d read=%s aggregate=%s store=%s total=%s",
 			obj.key, len(flows), len(nodePairs),
 			readDone.Sub(objStarted).Round(time.Millisecond), aggregated.Sub(readDone).Round(time.Millisecond),
@@ -444,6 +476,8 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 		p.rollingCache.Update(nodePairs, totalBandwidth, nodeBandwidth, trafficStats)
 		p.observeIngest(nodePairs, trafficStats)
 		processedObjects++
+		progress++
+		backlog.done(obj.key)
 		processedFlows += len(flows)
 		if pollEnd.After(lastProcessed) {
 			lastProcessed = pollEnd
@@ -455,15 +489,64 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 	if !blockedAt.IsZero() && blockedAt.Before(lastProcessed) {
 		lastProcessed = blockedAt
 	}
+	// Objects left for a later poll hold the cursor the same way.
+	if !deferredAt.IsZero() && deferredAt.Before(lastProcessed) {
+		lastProcessed = deferredAt
+	}
+	if processedObjects == 0 && firstReadErr == nil && deferredAt.IsZero() {
+		// Nothing new was found. Move the cursor forward; the lookback and
+		// the ingested-object guard still cover late objects.
+		lastProcessed = end
+	}
+	// A corrupt object must not hold the rest of the backlog to one batch
+	// per interval. Throttling, access and network errors back off to it.
+	p.catchUp.wanted = !deferredAt.IsZero() && progress > 0 && !transientFailure
 
 	return processedObjects, processedFlows, lastProcessed, firstReadErr
 }
 
-func (s *ObjectStoreSource) recordReadFailure(key string) int {
+// liveObjectShare is how much of one poll's object budget goes to the newest
+// objects when there is a backlog. It is at least half, and grows to cover
+// the objects that arrived since the last poll so the recent side has no
+// holes. One object of the budget always stays with the backlog.
+func liveObjectShare(maxObjects, arrivals int) int {
+	live := maxObjects / 2
+	if arrivals > live {
+		live = min(arrivals, maxObjects-1)
+	}
+	return max(live, 0)
+}
+
+// selectObjects picks up to maxObjects of the un-ingested objects, which are
+// sorted oldest first. When more are pending than one poll may take, live of
+// them are the newest objects, ingested first, and the rest continues the
+// backlog oldest first. Taking only the oldest meant that after an outage
+// nothing recent was written until the whole backlog had been replayed, and a
+// tailnet whose objects take about as long to ingest as they take to arrive
+// never reached the present. deferredAt is the time of the oldest object
+// left for a later poll; the cursor must not pass it.
+func selectObjects(pending []flowObject, maxObjects, live int) (selected []flowObject, deferredAt time.Time) {
+	if len(pending) <= maxObjects {
+		return pending, time.Time{}
+	}
+	backlog := maxObjects - live
+	selected = make([]flowObject, 0, maxObjects)
+	selected = append(selected, pending[len(pending)-live:]...)
+	selected = append(selected, pending[:backlog]...)
+	return selected, pending[backlog].logTime
+}
+
+// recordReadFailure counts a failed read. An extra catch-up poll does not
+// count again for an object that already failed, so the retry budget still
+// spans maxObjectReadAttempts scheduled polls.
+func (s *ObjectStoreSource) recordReadFailure(key string, catchUp bool) int {
 	s.failuresMu.Lock()
 	defer s.failuresMu.Unlock()
 	if s.readFailures == nil {
 		s.readFailures = make(map[string]int)
+	}
+	if catchUp && s.readFailures[key] > 0 {
+		return s.readFailures[key]
 	}
 	s.readFailures[key]++
 	return s.readFailures[key]
@@ -478,17 +561,22 @@ func (s *ObjectStoreSource) clearReadFailure(key string) {
 // hydrateMissingMetadata repairs historical node identities independently of
 // the flow cursor and S3 lookback. This matters after a partial metadata-table
 // loss or when a database created before metadata hydration is upgraded.
-func (s *ObjectStoreSource) hydrateMissingMetadata(ctx context.Context, p *Poller) error {
+// done is true when nothing is left that a later poll could repair.
+func (s *ObjectStoreSource) hydrateMissingMetadata(ctx context.Context, p *Poller) (done bool, err error) {
 	keys, err := p.store.GetObjectsNeedingMetadata(ctx, p.tailnetIDOrDefault(), s.cfg.MaxObjects)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var firstErr error
+	repaired, retry := 0, false
 	for _, key := range keys {
 		_, nodeMetadata, err := s.readFlowLogs(ctx, p, key)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("failed to hydrate metadata from %s: %w", key, err)
+			}
+			if !permanentReadError(err) {
+				retry = true
 			}
 			continue
 		}
@@ -498,6 +586,7 @@ func (s *ObjectStoreSource) hydrateMissingMetadata(ctx context.Context, p *Polle
 				if firstErr == nil {
 					firstErr = fmt.Errorf("failed to persist metadata from %s: %w", key, err)
 				}
+				retry = true
 				continue
 			}
 		}
@@ -505,9 +594,14 @@ func (s *ObjectStoreSource) hydrateMissingMetadata(ctx context.Context, p *Polle
 			if firstErr == nil {
 				firstErr = fmt.Errorf("failed to mark metadata hydrated for %s: %w", key, err)
 			}
+			retry = true
+			continue
 		}
+		repaired++
 	}
-	return firstErr
+	// A full batch may have left more objects behind it.
+	more := len(keys) >= s.cfg.MaxObjects && repaired > 0
+	return !retry && !more, firstErr
 }
 
 func objectMetadataIDs(nodes []database.NodeMetadata) []string {
@@ -518,13 +612,6 @@ func objectMetadataIDs(nodes []database.NodeMetadata) []string {
 		}
 	}
 	return ids
-}
-
-func minInt(left, right int) int {
-	if left < right {
-		return left
-	}
-	return right
 }
 
 func (s *ObjectStoreSource) listObjects(ctx context.Context, start, end time.Time) ([]flowObject, error) {

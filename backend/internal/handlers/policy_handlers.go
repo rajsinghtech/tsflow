@@ -11,7 +11,7 @@ func (h *Handlers) GetUsers(c *gin.Context) {
 	if !ok {
 		return
 	}
-	users, err := tn.service.GetUsersWithContext(c.Request.Context())
+	users, err := tn.service.GetAllUsersWithContext(c.Request.Context())
 	if err != nil {
 		if writeContextError(c, err) {
 			return

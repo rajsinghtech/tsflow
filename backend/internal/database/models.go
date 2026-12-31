@@ -202,6 +202,10 @@ type PollResults struct {
 	NodeBandwidth []NodeBandwidth
 	TrafficStats  []TrafficStats
 	PollEnd       time.Time
+
+	// OlderMetadata marks NodeMetadata from an object older than one already
+	// ingested. It then only fills in what is missing.
+	OlderMetadata bool
 }
 
 // ObjectIngestResult records aggregates produced by one immutable object-store log object.
@@ -216,6 +220,10 @@ type ObjectIngestResult struct {
 	NodeBandwidth []NodeBandwidth
 	TrafficStats  []TrafficStats
 	PollEnd       time.Time
+
+	// OlderMetadata marks NodeMetadata from an object older than one already
+	// ingested. It then only fills in what is missing.
+	OlderMetadata bool
 }
 
 // NodeMetadata stores node identities embedded in exported flow-log objects.
@@ -243,6 +251,9 @@ type DataRange struct {
 	Earliest time.Time `json:"earliest"`
 	Latest   time.Time `json:"latest"`
 	Count    int64     `json:"count"` // Total records in the range
+	// HourlyUntil is set with tiered retention. Before it only hourly data
+	// is stored.
+	HourlyUntil *time.Time `json:"hourlyUntil,omitempty"`
 }
 
 // FlowLog represents a raw flow log entry (kept temporarily for current period)
@@ -282,6 +293,9 @@ type IngestStore interface {
 	MarkObjectMetadataHydrated(ctx context.Context, tailnetID string, key string, nodeIDs []string) error
 	UpsertNodeMetadata(ctx context.Context, tailnetID string, nodes []NodeMetadata) error
 	UpdatePollState(ctx context.Context, tailnetID string, lastPollEnd time.Time) error
+	// RollHoursAhead rolls up whole hours in [from, until) that lie after
+	// the poll cursor, for data ingested ahead of a backlog.
+	RollHoursAhead(ctx context.Context, tailnetID string, from, until time.Time)
 }
 
 // ReadStore is everything the API, the UI handlers, the MCP server and the metrics
@@ -334,21 +348,42 @@ type ReadStore interface {
 	ListDevicePeers(ctx context.Context, tailnetID string, nodeIDs []string, start, end time.Time, trafficTypes []string, limit int) ([]DevicePeer, error)
 	// FlowsBetween returns aggregated rows for stored pairs whose endpoints
 	// fall in the two id sets, in either direction. An empty trafficTypes
-	// list leaves out physical rows.
+	// list leaves out physical rows. Ports holds every merged port.
 	FlowsBetween(ctx context.Context, tailnetID string, srcIDs, dstIDs []string, start, end time.Time, trafficTypes []string) ([]NodePairAggregate, error)
 	// DistinctPairs lists the distinct stored src/dst pairs across the whole
 	// window. Complete hours come from the hourly rollup. An empty
 	// trafficTypes list leaves out physical rows. Ids are as stored, so
 	// callers resolve aliases before counting pairs.
 	DistinctPairs(ctx context.Context, tailnetID string, start, end time.Time, trafficTypes []string) ([][2]string, error)
+	// DistinctPairsTouching is DistinctPairs limited to pairs with either
+	// end in nodeIDs.
+	DistinctPairsTouching(ctx context.Context, tailnetID string, nodeIDs []string, start, end time.Time, trafficTypes []string) ([][2]string, error)
+	// QueryFlows aggregates the pairs matching a filter. The bool is true
+	// when q.Limit cut rows off.
+	QueryFlows(ctx context.Context, tailnetID string, start, end time.Time, q FlowQuery) ([]NodePairAggregate, bool, error)
+	// ScanPortFlows streams the traffic on q.Port in each matching row.
+	ScanPortFlows(ctx context.Context, tailnetID string, start, end time.Time, q FlowQuery, fn func(src, dst string, tx, rx, flows int64) error) error
+	// HasFlows reports whether any stored row in the window matches q.
+	HasFlows(ctx context.Context, tailnetID string, start, end time.Time, q FlowQuery) (bool, error)
+	// HasNodeID reports whether any stored pair has nodeID as an end.
+	HasNodeID(ctx context.Context, tailnetID, nodeID string) (bool, error)
+	// GetNodeBandwidthBucketed is GetNodeBandwidthByTrafficTypes with a
+	// chosen bucket size in seconds. It also returns the size used.
+	GetNodeBandwidthBucketed(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string, bucketSeconds int64) ([]BandwidthBucket, int64, error)
 	GetNodeMetadata(ctx context.Context, tailnetID string) ([]NodeMetadata, error)
 	GetPollState(ctx context.Context, tailnetID string) (*PollState, error)
 	GetDataRange(ctx context.Context, tailnetID string) (*DataRange, error)
+	// TieredWindow reports the whole-hour window a read covers when part of
+	// [start, end) has only hourly data.
+	TieredWindow(ctx context.Context, tailnetID string, start, end time.Time) (HourlyWindow, bool, error)
 }
 
 // MaintenanceStore is retention and housekeeping.
 type MaintenanceStore interface {
 	Cleanup(ctx context.Context, tailnetID string, retention time.Duration) (int64, error)
+	// CompactMinutes drops minute pair rows older than keep and leaves their
+	// hourly rollups.
+	CompactMinutes(ctx context.Context, tailnetID string, keep time.Duration) (int64, error)
 	GetStats(ctx context.Context, tailnetID string) (map[string]any, error)
 }
 

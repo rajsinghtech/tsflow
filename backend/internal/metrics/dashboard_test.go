@@ -67,6 +67,7 @@ func everyFamily(t *testing.T) map[string]map[string]bool {
 	m.PairRowCountersDone(time.Second, nil)
 	m.Instrument(registry)
 	m.ObserveMCPTool("whoami", time.Millisecond, false)
+	startTestAudit(t, m, registry, config.TailnetSpec{ID: "default", Name: "example.com", APIURL: api.URL, APIKey: "k"})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	if err := registry.Start(ctx); err != nil {

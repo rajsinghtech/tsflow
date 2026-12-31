@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { auditTime, relativeTime } from '#lib/audit/format';
 	import type { AuditTailnetStatus } from '#lib/audit/types';
+	import { readableTailnetLabel } from '#lib/services/tailnet-query';
 
 	let { status, retention }: { status: AuditTailnetStatus; retention?: string } = $props();
 	const src = $derived(status.source);
@@ -8,7 +9,7 @@
 
 <div class="rounded-lg border border-border bg-card p-3 text-left text-xs" data-testid="audit-source-card">
 	<div class="mb-2 flex items-center justify-between">
-		<span class="font-medium text-foreground">Audit source · {status.displayName || status.id}</span>
+		<span class="font-medium text-foreground">Audit source · {readableTailnetLabel(status.id, status.displayName || status.id)}</span>
 		<span class="inline-flex items-center gap-1.5">
 			<span class="h-2 w-2 rounded-full {src.lastError ? 'bg-amber-500' : src.running ? 'bg-green-500' : 'bg-muted-foreground/40'}"></span>
 			{src.lastError ? 'failing' : src.running ? 'polling' : 'stopped'}

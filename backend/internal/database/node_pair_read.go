@@ -68,12 +68,14 @@ func (s *SQLiteStore) GetNodePairAggregates(ctx context.Context, tailnetID strin
 	if s.nodePairReadHook != nil {
 		s.nodePairReadHook()
 	}
-	aggs, err := s.readNodePairAggregates(ctx, tailnetID, startUnix, endUnix, true)
-	if errors.Is(err, errSnapshotMoved) {
-		s.openReadFallbacks.Add(1)
-		return s.readNodePairAggregates(ctx, tailnetID, startUnix, endUnix, false)
-	}
-	return aggs, err
+	return s.readNodePairsConsistent(ctx, tailnetID, startUnix, endUnix, func() ([]NodePairAggregate, error) {
+		aggs, err := s.readNodePairAggregates(ctx, tailnetID, startUnix, endUnix, true)
+		if errors.Is(err, errSnapshotMoved) {
+			s.openReadFallbacks.Add(1)
+			return s.readNodePairAggregates(ctx, tailnetID, startUnix, endUnix, false)
+		}
+		return aggs, err
+	})
 }
 
 // readNodePairAggregates plans the window on one snapshot and reads it.
@@ -106,12 +108,20 @@ func (s *SQLiteStore) readNodePairAggregates(ctx context.Context, tailnetID stri
 	if err != nil {
 		return nil, err
 	}
-	closedHourRanges, openHours := splitClosedHours(plan.hours, plan.mark)
+	closedHourRanges, openHours := plan.splitHours()
 	closedHours, err := listRolledHours(ctx, tx, tailnetID, closedHourRanges)
 	if err != nil {
 		return nil, err
 	}
-	closedMinutes, openMinutes := splitClosedMinutes(plan.minutes, plan.mark)
+	minutes := plan.minutes
+	if plan.deferred {
+		// A stale hour span can start at the epoch. Bound it before
+		// splitClosedMinutes cuts it into fixed chunks.
+		if minutes, err = clampMinuteSpans(ctx, tx, tailnetID, minutes); err != nil {
+			return nil, err
+		}
+	}
+	closedMinutes, openMinutes := splitClosedMinutes(minutes, plan.mark)
 	spans := closedSpans(closedHours, closedMinutes)
 	grouped := make(map[pairGroupKey]*pairGroup)
 	var stable func() bool

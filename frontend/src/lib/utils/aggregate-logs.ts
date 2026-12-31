@@ -156,25 +156,23 @@ export function convertAggregatedFlowsToNetworkLogs(flows: AggregatedFlow[], ran
 		}
 
 		// Forward direction: src sent txBytes to dst and received rxBytes back.
+		let forward: TrafficEntry | null = null;
 		if (flow.totalTxBytes > 0) {
 			const fwdLog = getOrCreateLog(flow.srcNodeId);
 			const protocolBytes = normalizeProtocolBytes(flow.txProtocolBytes, flow.protocol || 0, flow.totalTxBytes);
 			const ports = directional ? flow.txPorts || [] : flow.ports || [];
-			pushTraffic(
-				fwdLog,
-				flow.trafficType,
-				makeAggregateTrafficEntry(
-					flow.srcNodeId,
-					flow.dstNodeId,
-					flow.totalTxBytes,
-					flow.totalTxPkts || 0,
-					flow.totalRxBytes || 0,
-					flow.totalRxPkts || 0,
-					protocolBytes,
-					ports,
-					directional
-				)
+			forward = makeAggregateTrafficEntry(
+				flow.srcNodeId,
+				flow.dstNodeId,
+				flow.totalTxBytes,
+				flow.totalTxPkts || 0,
+				flow.totalRxBytes || 0,
+				flow.totalRxPkts || 0,
+				protocolBytes,
+				ports,
+				directional
 			);
+			pushTraffic(fwdLog, flow.trafficType, forward);
 		}
 
 		// Reverse direction: dst sent the original rxBytes back to src.
@@ -195,7 +193,10 @@ export function convertAggregatedFlowsToNetworkLogs(flows: AggregatedFlow[], ran
 			);
 			// The forward row already shows these bytes as RX, so the log
 			// table lists the pair once. The graph still uses both rows.
-			if (flow.totalTxBytes > 0) reverse.mirror = true;
+			if (forward) {
+				reverse.mirror = true;
+				if (ports.length > 0) forward.peerPorts = ports;
+			}
 			pushTraffic(revLog, flow.trafficType, reverse);
 		}
 	}

@@ -21,7 +21,8 @@ Any variable read through the config helpers also accepts a `VITE_` prefix, for 
 | `TAILSCALE_WIF_AUDIENCE` | - | Audience for asking the platform for a token. |
 | `TAILSCALE_TAILNET` | `-` | Tailnet name. `-` means the tailnet the credential belongs to. |
 | `TAILSCALE_API_URL` | `https://api.tailscale.com` | |
-| `TSFLOW_TAILNETS_FILE` | - | YAML or JSON list of tailnets. Unset means one tailnet, id `default`, from the variables above. Don't set both. An entry's optional `display_name` labels it in the header switcher. See [Several tailnets](../README.md#several-tailnets). |
+| `TSFLOW_TAILNETS_FILE` | - | YAML or JSON list of tailnets. Unset means one tailnet, id `default`, from the variables above. Don't set both. An entry's optional `display_name` labels it in the header switcher. An entry's `flow_backend: off` marks an audit-only tailnet and collects no flow logs for it. See [Several tailnets](../README.md#several-tailnets). |
+| `TSFLOW_ISOLATE_TAILNET_FAILURES` | `false` | `true` starts the other tailnets when one entry of the tailnets file cannot be set up, for example a missing token file. That entry shows as unhealthy and is retried every minute when only its credentials were missing. |
 
 ## Server
 
@@ -36,6 +37,7 @@ Any variable read through the config helpers also accepts a `VITE_` prefix, for 
 | `TSFLOW_METRICS_TRAFFIC` | `false` | Add traffic metrics: byte, packet and flow counters by traffic type and protocol, and the last 15 minutes by tag, user and port, top 20 each. Needs `TSFLOW_METRICS_ADDR`. See [Traffic metrics](metrics.md#traffic-metrics). |
 | `TSFLOW_METRICS_TOP_TALKERS` | `0` | List this many top devices by bytes over the last 15 minutes, up to 100. `0` lists none. Needs `TSFLOW_METRICS_ADDR`. |
 | `TSFLOW_LOG_LEVEL` | - | `debug` logs every denied request instead of one per peer and reason a minute. |
+| `TSFLOW_ACCESS_LOG` | `off` | Writes a JSON access log line per request to stdout with the caller's login, tailnet, time window, filters and MCP tool. `all` covers every `/api` and `/mcp` request. `sensitive` covers only audit, export and policy reads. |
 
 ## tsnet serve mode
 
@@ -46,7 +48,7 @@ Any variable read through the config helpers also accepts a `VITE_` prefix, for 
 | `TSFLOW_TAGS` | - | Comma-separated, for example `tag:tsflow`. |
 | `TSFLOW_FUNNEL` | `false` | Refused with more than one tailnet. |
 | `TSFLOW_STATE_DIR` | `./data/tsnet-state` | |
-| `TSFLOW_HEALTH_PORT` | - | Plain port serving only `/health`, for probes. Only with `TSFLOW_SERVE=true`. |
+| `TSFLOW_HEALTH_PORT` | - | Plain port serving only `/health` and `/ready`, for probes. Only with `TSFLOW_SERVE=true`. |
 | `TS_CLIENT_ID` | - | Federated client id for the tsnet node. |
 | `TS_ID_TOKEN` | - | Set exactly one of these three. |
 | `TS_ID_TOKEN_FILE` | - | Read once at startup. |
@@ -60,14 +62,16 @@ Off unless you set it. See [Internal access control](../README.md#internal-acces
 |----------|---------|-------|
 | `TSFLOW_ACCESS_MODE` | - | `tsnet` or `header`. |
 | `TSFLOW_ACCESS_CAPABILITY` | - | App capability name, for example `example.com/cap/tsflow`. |
-| `TSFLOW_ACCESS_GRANTS` | `required` | `identity` lets any known identity see every tailnet. |
+| `TSFLOW_ACCESS_GRANTS` | `required` | `identity` lets any known identity see every tailnet. With a grant map that limits tailnets it logs a warning, or is refused when extended grants are on. |
 | `TSFLOW_ACCESS_TRUSTED_PROXIES` | - | Required in header mode. Identity headers are read only from these CIDRs. |
 | `TSFLOW_ACCESS_USER_HEADER` | `Tailscale-User-Login` | |
 | `TSFLOW_ACCESS_NAME_HEADER` | `Tailscale-User-Name` | |
 | `TSFLOW_ACCESS_CAPABILITY_HEADER` | `Tailscale-App-Capabilities` | |
 | `TSFLOW_ACCESS_GROUPS_HEADER` | - | Needs a group grant map. |
-| `TSFLOW_ACCESS_GROUP_GRANTS` | - | JSON map of group or login to grant. |
+| `TSFLOW_ACCESS_GROUP_GRANTS` | - | JSON map of group to grant. With extended grants a key can also be a login, a `tag:`, or `*` for every identified person. |
 | `TSFLOW_ACCESS_GROUP_GRANTS_FILE` | - | Same map from a file. Don't set both. |
+| `TSFLOW_ACCESS_EXTENDED_GRANTS` | `false` | `true` turns on login, `tag:` and `*` grant keys and plane-scoped grants, and lets data routes pick a viewer's only granted tailnet. |
+| `TSFLOW_ACCESS_PLANE_HEADER` | - | Header naming the plane a request came through. A grant with `"plane"` matches only that plane, and one without matches only requests with no plane. Needs extended grants and `TSFLOW_ACCESS_LOCAL_WHOIS=off`. |
 | `TSFLOW_ACCESS_LOCAL_WHOIS` | `auto` | `auto`, `off`, or `require`. Header mode only. |
 | `TSFLOW_ACCESS_TAILSCALED_SOCKET` | tailscaled default | Setting it makes the socket required. |
 | `TSFLOW_ACCESS_AUTOSCOPE` | `off` | `user` or `groups` preselects the viewer's devices. |
@@ -79,12 +83,13 @@ Off unless you set it. See [Internal access control](../README.md#internal-acces
 | `TSFLOW_DB_PATH` | `./data/tsflow.db` | |
 | `TSFLOW_SKIP_DB_BACKUP` | - | `1` skips the copy made before the 1.7 migration. |
 | `TSFLOW_POLL_INTERVAL` | `5m` | |
-| `TSFLOW_INITIAL_BACKFILL` | `6h` | |
+| `TSFLOW_INITIAL_BACKFILL` | `6h` | A tailnets file entry can override it with `initial_backfill`. |
 | `TSFLOW_POLL_DELAY` | `2m` | API backend only. Polls stop this far behind now. `0` polls up to now. |
 | `TSFLOW_GRAPH_CACHE_MB` | `256` | Cache of closed hours for the graph. `0` turns it off. |
 | `TSFLOW_SQLITE_CACHE_MB` | `1024` | SQLite page cache of the writer connection. Read connections keep about 40 MiB each. |
 | `TSFLOW_SQLITE_MMAP_MB` | `1024` | SQLite `mmap_size` for every connection. `0` turns mmap off. |
-| `TSFLOW_RETENTION` | `720h` (API), off (S3, GCS) | `0` turns cleanup off. |
+| `TSFLOW_RETENTION` | `720h` (API), off (S3, GCS) | `0` turns cleanup off. Logs and objects older than this are not imported. A tailnets file entry can override it with `retention`. |
+| `TSFLOW_MINUTE_RETENTION` | off | Keeps per-minute pair data this long and hourly rollups until `TSFLOW_RETENTION`. At least `1h`. A tailnets file entry can override it with `minute_retention`. See [Tiered retention](tiered-retention.md). |
 
 ## Configuration audit logs
 
@@ -122,7 +127,7 @@ Off unless `TSFLOW_AUDIT_ENABLED` is true. See [audit-logs.md](audit-logs.md).
 | `TSFLOW_S3_SECRET_ACCESS_KEY` | - | |
 | `TSFLOW_S3_PATH_STYLE` | `true`, `false` with `aws_default` | Path-style bucket addressing. |
 | `TSFLOW_S3_LOOKBACK` | `15m` | Listing overlap for late objects. |
-| `TSFLOW_S3_MAX_OBJECTS_PER_POLL` | `500` | |
+| `TSFLOW_S3_MAX_OBJECTS_PER_POLL` | `500` | With a larger backlog, at least half goes to the newest objects, enough to cover those that arrived since the last poll, and the rest to the oldest. The next batch starts right away, one tailnet at a time. |
 | `TSFLOW_S3_ROLE_ARN` | - | Role to assume. Needs `TSFLOW_S3_AUTH=aws_default`. |
 | `TSFLOW_S3_WEB_IDENTITY_TOKEN_FILE` | - | OIDC token file used to assume that role. |
 

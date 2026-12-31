@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rajsinghtech/tsflow/backend/frontend"
 	"github.com/rajsinghtech/tsflow/backend/internal/access"
+	"github.com/rajsinghtech/tsflow/backend/internal/accesslog"
 	"github.com/rajsinghtech/tsflow/backend/internal/config"
 	"github.com/rajsinghtech/tsflow/backend/internal/handlers"
 	"github.com/rajsinghtech/tsflow/backend/internal/mcpserver"
@@ -56,6 +57,14 @@ func newRouter(cfg *config.Config, handlerService *handlers.Handlers, requestWho
 	if promMetrics != nil {
 		router.Use(promMetrics.Middleware())
 	}
+	accessLogMode, err := config.LoadAccessLogMode()
+	if err != nil {
+		return nil, fmt.Errorf("Configuration error: %w", err)
+	}
+	if accessLogMode != config.AccessLogOff {
+		router.Use(accesslog.Middleware(os.Stdout, accessLogMode == config.AccessLogAll))
+		log.Printf("Access log: %s", accessLogMode)
+	}
 	trustedProxies, err := cfg.ClientIPTrustedProxies()
 	if err == nil {
 		err = middleware.ConfigureClientIP(router, trustedProxies)
@@ -98,14 +107,14 @@ func newRouter(cfg *config.Config, handlerService *handlers.Handlers, requestWho
 		api.GET("/dns/nameservers", liveCache, handlerService.GetDNSNameservers)
 
 		// Stored historical data - longer cache for time-series
-		histCache := middleware.CacheMiddleware(middleware.LongCacheConfig())
+		histCache := handlerService.SkipCacheWhileUnfilled(middleware.CacheMiddleware(middleware.LongCacheConfig()), false)
 		api.GET("/flow-logs", handlerService.GetStoredFlowLogs)
 		api.GET("/flow-logs/aggregated", histCache, handlerService.GetAggregatedFlowLogs)
 		api.GET("/flow-logs/range", handlerService.GetDataRange)
 		api.GET("/bandwidth", histCache, handlerService.GetBandwidthAggregated)
 
 		// Stats endpoints - longer cache for aggregated analytics
-		statsCache := middleware.CacheMiddleware(middleware.LongCacheConfig())
+		statsCache := handlerService.SkipCacheWhileUnfilled(middleware.CacheMiddleware(middleware.LongCacheConfig()), true)
 		stats := api.Group("/stats")
 		{
 			stats.GET("/overview", statsCache, handlerService.GetStatsOverview)

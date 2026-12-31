@@ -470,7 +470,8 @@ func (s *Store) PolicyChanges(ctx context.Context, f Filter, limit int) ([]Polic
 	}
 	out := make([]PolicyChange, 0, len(events))
 	for _, e := range events {
-		added, removed := LineDiffStats(jsonText(e.Old), jsonText(e.New))
+		d := eventDiff(e.Old, e.New, false)
+		added, removed := d.Added, d.Removed
 		who := whoOf(e)
 		out = append(out, PolicyChange{EventID: e.ID, At: e.EventTime, Actor: who.Actor, Origin: e.Origin, Added: added, Removed: removed, Error: e.Error, Details: e.ActionDetails})
 	}
@@ -489,43 +490,11 @@ func jsonText(raw json.RawMessage) string {
 	return string(raw)
 }
 
-// LineDiffStats counts added and removed lines between two texts using an
-// LCS on what is left after trimming common leading and trailing lines.
-// Very large remainders fall back to counting every line as changed.
+// LineDiffStats counts added and removed lines between two texts, the same
+// way UnifiedDiff does.
 func LineDiffStats(before, after string) (int, int) {
-	split := func(s string) []string {
-		if s == "" {
-			return nil
-		}
-		return strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
-	}
-	a, b := split(before), split(after)
-	for len(a) > 0 && len(b) > 0 && a[0] == b[0] {
-		a, b = a[1:], b[1:]
-	}
-	for len(a) > 0 && len(b) > 0 && a[len(a)-1] == b[len(b)-1] {
-		a, b = a[:len(a)-1], b[:len(b)-1]
-	}
-	n, m := len(a), len(b)
-	if n == 0 || m == 0 || n*m > 4_000_000 {
-		return m, n
-	}
-	prev := make([]int, m+1)
-	cur := make([]int, m+1)
-	for i := 1; i <= n; i++ {
-		for j := 1; j <= m; j++ {
-			if a[i-1] == b[j-1] {
-				cur[j] = prev[j-1] + 1
-			} else if prev[j] >= cur[j-1] {
-				cur[j] = prev[j]
-			} else {
-				cur[j] = cur[j-1]
-			}
-		}
-		prev, cur = cur, prev
-	}
-	common := prev[m]
-	return m - common, n - common
+	d := unifiedDiff(before, after, false)
+	return d.Added, d.Removed
 }
 
 // NodeSummary is one device's history from the audit log.

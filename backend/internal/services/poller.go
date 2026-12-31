@@ -25,11 +25,16 @@ type PollerConfig struct {
 	PollDelay time.Duration
 	// Retention is how long to keep flow data
 	Retention time.Duration
+	// MinuteRetention, when set, keeps per-minute pair data only this long
+	// and hourly rollups until Retention.
+	MinuteRetention time.Duration
 	// CleanupInterval is how often to run cleanup
 	CleanupInterval time.Duration
 	// DeviceCacheRefresh is how often to refresh device cache
 	DeviceCacheRefresh time.Duration
-	// FlowBackend identifies where flow logs come from: "api", "s3", or "gcs".
+	// FlowBackend identifies where flow logs come from: "api", "s3", "gcs",
+	// or "off". With "off" the loop keeps the device cache fresh and collects
+	// no flow logs.
 	FlowBackend string
 	// ObjectStore is used when FlowBackend is "s3" or "gcs".
 	ObjectStore ObjectStoreConfig
@@ -88,10 +93,23 @@ type Poller struct {
 	// or object. It runs on the poll goroutine after the commit.
 	ingestObserver func([]database.NodePairAggregate, []database.TrafficStats)
 
+	// catchUp and catchUpSlots pace extra polls while an object-store
+	// backlog is pending. The registry shares catchUpSlots across tailnets.
+	catchUp      catchUpState
+	catchUpSlots chan struct{}
+
+	ingest ingestState
+	// compact is set while the compaction loop runs.
+	compact chan struct{}
+
 	// Device identities last written to node_metadata, by id, so a device
 	// refresh only writes rows that changed. See persistDeviceIdentities.
 	storedIdentities   map[string]string
 	storedIdentitiesAt time.Time
+
+	// metadataChecked is set once this poller has found no historical node
+	// metadata left to repair. Only the poll goroutine touches it.
+	metadataChecked bool
 }
 
 // NewPoller creates a new background poller
@@ -99,6 +117,9 @@ func NewPoller(tsService *TailscaleService, store database.Store, config PollerC
 	tailnetID := strings.TrimSpace(config.TailnetID)
 	if tailnetID == "" {
 		tailnetID = database.DefaultTailnetID
+	}
+	if store != nil && config.FlowBackend == flowBackendOff {
+		store = flowsOffStore{store}
 	}
 	return &Poller{
 		tsService:    tsService,
@@ -157,6 +178,11 @@ func (p *Poller) Start(ctx context.Context) error {
 		return nil
 	}
 	p.running = true
+	if p.FlowsOff() {
+		// No poll will succeed to clear an error recorded before start.
+		p.lastPollError = ""
+		p.lastPollErrorTime = time.Time{}
+	}
 	// Re-initialize channels for restart support (they're nil after Stop())
 	p.stopChan = make(chan struct{})
 	p.doneChan = make(chan struct{})
@@ -167,6 +193,8 @@ func (p *Poller) Start(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	p.cancel = cancel
 	p.mu.Unlock()
+
+	p.seedIngest(runCtx)
 
 	log.Printf("Starting background poller for tailnet %s (backend: %s, interval: %v, retention: %v)",
 		p.tailnetIDOrDefault(), p.config.FlowBackend, p.config.PollInterval, p.config.Retention)
@@ -226,6 +254,7 @@ func (p *Poller) Stats() map[string]any {
 		stats["lastError"] = p.lastPollError
 		stats["lastErrorTime"] = p.lastPollErrorTime
 	}
+	p.addIngestStats(stats)
 	return stats
 }
 
@@ -289,8 +318,9 @@ func (p *Poller) run(ctx context.Context, stopChan <-chan struct{}, doneChan cha
 	}
 
 	// Run cleanup before initial poll to purge any stale raw flow logs from prior runs
-	if err := p.cleanup(ctx); err != nil && ctx.Err() == nil {
-		log.Printf("Pre-poll cleanup failed: %v", err)
+	cleanupErr := p.cleanup(ctx)
+	if cleanupErr != nil && ctx.Err() == nil {
+		log.Printf("Pre-poll cleanup failed: %v", cleanupErr)
 	}
 	if ctx.Err() != nil {
 		return
@@ -298,6 +328,7 @@ func (p *Poller) run(ctx context.Context, stopChan <-chan struct{}, doneChan cha
 
 	// Initial poll (runs asynchronously so the server isn't blocked)
 	p.pollAndRecord(ctx, "Initial poll")
+	defer p.startCompaction(ctx, cleanupErr == nil)()
 
 	pollTicker := time.NewTicker(p.config.PollInterval)
 	defer pollTicker.Stop()
@@ -319,6 +350,8 @@ func (p *Poller) run(ctx context.Context, stopChan <-chan struct{}, doneChan cha
 				}
 			}
 			p.pollAndRecord(ctx, "Triggered poll")
+		case p.catchUpSlot() <- struct{}{}:
+			p.pollCatchUp(func() { p.pollAndRecord(ctx, "Catch-up poll") })
 		case <-pollTicker.C:
 			// Refresh device cache if stale
 			if p.canRefreshDeviceCache() && p.deviceCache.NeedsRefresh(p.config.DeviceCacheRefresh) {
@@ -334,6 +367,8 @@ func (p *Poller) run(ctx context.Context, stopChan <-chan struct{}, doneChan cha
 		case <-cleanupTicker.C:
 			if err := p.cleanup(ctx); err != nil {
 				log.Printf("Cleanup failed: %v", err)
+			} else {
+				p.requestCompaction()
 			}
 		}
 	}
@@ -343,6 +378,9 @@ func (p *Poller) run(ctx context.Context, stopChan <-chan struct{}, doneChan cha
 // successful poll clears lastError, so a status that once failed does not
 // stay red after the source recovers. pollErrors keeps the history.
 func (p *Poller) pollAndRecord(ctx context.Context, label string) {
+	if p.FlowsOff() {
+		return
+	}
 	started := time.Now()
 	err := p.poll(ctx)
 	if ctx.Err() != nil {
@@ -512,6 +550,7 @@ func (p *Poller) persistDeviceIdentities(ctx context.Context, devices []Device, 
 const maxPollChunk = 30 * time.Minute
 
 func (p *Poller) poll(ctx context.Context) error {
+	p.catchUp.wanted = false
 	// Get last poll state
 	pollState, err := p.store.GetPollState(ctx, p.tailnetIDOrDefault())
 	if err != nil {
@@ -539,13 +578,7 @@ func (p *Poller) poll(ctx context.Context) error {
 		start = pollState.LastPollEnd
 	}
 
-	if p.objectStore != nil {
-		// Objects ingested before a restart hold flows logged up to about
-		// now, so only buckets after this poll are fully in the cache.
-		p.rollingCache.CoverFrom(end)
-		return p.pollObjectStore(ctx, start, end)
-	}
-	// Never fetch API logs older than retention. After a long outage the cursor
+	// Never fetch logs older than retention. After a long outage the cursor
 	// can be days or weeks back; those rows would be deleted by the next
 	// cleanup, and fetching them first holds up fresh data for a long time.
 	if p.config.Retention > 0 {
@@ -554,6 +587,13 @@ func (p *Poller) poll(ctx context.Context) error {
 				start.Format(time.RFC3339), p.config.Retention, oldest.Format(time.RFC3339))
 			start = oldest
 		}
+	}
+
+	if p.objectStore != nil {
+		// Objects ingested before a restart hold flows logged up to about
+		// now, so only buckets after this poll are fully in the cache.
+		p.rollingCache.CoverFrom(end)
+		return p.pollObjectStore(ctx, start, end)
 	}
 
 	// Everything from the cursor on is written by this process, so it also
@@ -578,19 +618,21 @@ func (p *Poller) poll(ctx context.Context) error {
 func (p *Poller) pollObjectStore(ctx context.Context, start, end time.Time) error {
 	objects, flows, lastProcessed, pollErr := p.objectStore.Poll(ctx, p, start, end)
 
-	if objects == 0 && pollErr == nil {
-		// Move the cursor forward when no object exists yet. Object-store polling
-		// still applies a lookback and an ingested-object guard on the next pass.
-		lastProcessed = end
-	}
 	// CommitObjectIngest advances the cursor for newly ingested objects, but
 	// already-ingested objects do not need another aggregate commit. Persist the
 	// source cursor here as well so a restart does not repeatedly scan an old
 	// range when a poll only encounters objects already seen.
 	if !lastProcessed.IsZero() {
 		if err := p.store.UpdatePollState(ctx, p.tailnetIDOrDefault(), lastProcessed); err != nil {
+			p.catchUp.wanted = false
 			return err
 		}
+		p.updateIngest(func(st *ingestState) {
+			if lastProcessed.After(st.cursor) {
+				st.cursor = lastProcessed.UTC().Truncate(time.Second)
+			}
+		})
+		p.rollHoursAhead(ctx, end)
 	}
 	// Objects committed before a later object failed are still ingested.
 	// Count them, or the status undercounts after any partial failure.
@@ -674,6 +716,7 @@ func (p *Poller) pollRange(ctx context.Context, start, end time.Time) error {
 		if err := p.store.UpdatePollState(ctx, p.tailnetIDOrDefault(), end); err != nil {
 			return err
 		}
+		p.advanceAPIIngest(end)
 		p.mu.Lock()
 		p.lastPollTime = time.Now()
 		p.lastPollCount = 0
@@ -694,6 +737,8 @@ func (p *Poller) pollRange(ctx context.Context, start, end time.Time) error {
 	}); err != nil {
 		return fmt.Errorf("failed to commit poll results: %w", err)
 	}
+
+	p.advanceAPIIngest(end)
 
 	// Update rolling cache for fast live view queries
 	p.rollingCache.Update(nodePairs, totalBandwidth, nodeBandwidth, trafficStats)

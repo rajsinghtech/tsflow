@@ -192,21 +192,43 @@ func (s *SQLiteStore) MarkObjectMetadataHydrated(ctx context.Context, tailnetID 
 	return nil
 }
 
-func upsertNodeMetadataTx(ctx context.Context, tx *sql.Tx, tailnetID string, nodes []NodeMetadata) error {
-	if len(nodes) == 0 {
-		return nil
-	}
-	stmt, err := tx.PrepareContext(ctx, `
+const insertNodeMetadataSQL = `
 		INSERT INTO node_metadata (tailnet_id, node_id, name, hostname, owner, ips, tags, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-		ON CONFLICT(tailnet_id, node_id) DO UPDATE SET
+		ON CONFLICT(tailnet_id, node_id) DO UPDATE SET `
+
+const upsertNodeMetadataSQL = insertNodeMetadataSQL + `
 			name = CASE WHEN excluded.name != '' THEN excluded.name ELSE node_metadata.name END,
 			hostname = CASE WHEN excluded.hostname != '' THEN excluded.hostname ELSE node_metadata.hostname END,
 			owner = CASE WHEN excluded.owner != '' THEN excluded.owner ELSE node_metadata.owner END,
 			ips = CASE WHEN excluded.ips != '[]' THEN excluded.ips ELSE node_metadata.ips END,
 			tags = CASE WHEN excluded.tags != '[]' THEN excluded.tags ELSE node_metadata.tags END,
 			updated_at = CURRENT_TIMESTAMP
-	`)
+	`
+
+// fillNodeMetadataSQL keeps every stored value that is set.
+const fillNodeMetadataSQL = insertNodeMetadataSQL + `
+			name = CASE WHEN COALESCE(node_metadata.name, '') = '' THEN excluded.name ELSE node_metadata.name END,
+			hostname = CASE WHEN COALESCE(node_metadata.hostname, '') = '' THEN excluded.hostname ELSE node_metadata.hostname END,
+			owner = CASE WHEN COALESCE(node_metadata.owner, '') = '' THEN excluded.owner ELSE node_metadata.owner END,
+			ips = CASE WHEN COALESCE(node_metadata.ips, '[]') IN ('[]', 'null') THEN excluded.ips ELSE node_metadata.ips END,
+			tags = CASE WHEN COALESCE(node_metadata.tags, '[]') IN ('[]', 'null') THEN excluded.tags ELSE node_metadata.tags END,
+			updated_at = CURRENT_TIMESTAMP
+	`
+
+func upsertNodeMetadataTx(ctx context.Context, tx *sql.Tx, tailnetID string, nodes []NodeMetadata) error {
+	return writeNodeMetadataTx(ctx, tx, upsertNodeMetadataSQL, tailnetID, nodes)
+}
+
+func fillNodeMetadataTx(ctx context.Context, tx *sql.Tx, tailnetID string, nodes []NodeMetadata) error {
+	return writeNodeMetadataTx(ctx, tx, fillNodeMetadataSQL, tailnetID, nodes)
+}
+
+func writeNodeMetadataTx(ctx context.Context, tx *sql.Tx, query, tailnetID string, nodes []NodeMetadata) error {
+	if len(nodes) == 0 {
+		return nil
+	}
+	stmt, err := tx.PrepareContext(ctx, query)
 	if err != nil {
 		return fmt.Errorf("failed to prepare node metadata upsert: %w", err)
 	}
@@ -361,6 +383,10 @@ func (s *SQLiteStore) Cleanup(ctx context.Context, tailnetID string, retention t
 		return 0, nil
 	}
 	cutoff := time.Now().UTC().Unix() - int64(retention.Seconds())
+	cutoff, tierErr := s.tieredCutoff(ctx, tailnetID, cutoff)
+	if tierErr != nil {
+		return 0, tierErr
+	}
 	var total int64
 	// Rollup rows retention will remove. Slices remove them as they go, so
 	// count them up front to report the same total as a single pass.
@@ -387,6 +413,10 @@ func (s *SQLiteStore) Cleanup(ctx context.Context, tailnetID string, retention t
 	}
 	defer tx.Rollback()
 
+	// The cache invalidation after this commit covers these hours.
+	if _, err := dropAheadHours(ctx, tx, tailnetID, cutoff); err != nil {
+		return 0, err
+	}
 	// Anything the slices left behind (rows in the small tables, or rows
 	// written while the slices ran).
 	for _, table := range []string{"node_pairs", "bandwidth", "bandwidth_by_node", "traffic_stats"} {
@@ -407,7 +437,8 @@ func (s *SQLiteStore) Cleanup(ctx context.Context, tailnetID string, retention t
 	if err := pruneBucketRows(ctx, tx, tailnetID, cutoff); err != nil {
 		return 0, err
 	}
-	if _, err := pruneHourRollups(ctx, tx, tailnetID, cutoff); err != nil {
+	prunedBelow, err := finishHourRollupPrune(ctx, tx, tailnetID, cutoff)
+	if err != nil {
 		return 0, err
 	}
 	if prunedRollups > 0 {
@@ -435,6 +466,9 @@ func (s *SQLiteStore) Cleanup(ctx context.Context, tailnetID string, retention t
 	// gone (ephemeral nodes churn fast), and the poller reloads the whole
 	// table on every device refresh. Keep any node still named by a retained
 	// node pair.
+	if err := s.pruneTier(ctx, tx, tailnetID, cutoff); err != nil {
+		return 0, err
+	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM node_metadata
 		 WHERE tailnet_id = ?
@@ -445,12 +479,12 @@ func (s *SQLiteStore) Cleanup(ctx context.Context, tailnetID string, retention t
 	); err != nil {
 		return 0, fmt.Errorf("failed to cleanup node_metadata: %w", err)
 	}
-	if err := s.commitWrite(tx, tailnetID); err != nil {
+	if err := s.commitPrune(tx, tailnetID, prunedBelow); err != nil {
 		return 0, fmt.Errorf("failed to commit cleanup: %w", err)
 	}
-	// pruneHourRollups deleted every hour before the cutoff's hour and
+	// finishHourRollupPrune deleted every hour before the cutoff's hour and
 	// rebuilt that hour.
-	s.hourCache.invalidateBelow(tailnetID, (cutoff/hourSeconds)*hourSeconds+hourSeconds)
+	s.hourCache.invalidateBelow(tailnetID, prunedBelow)
 	return total, nil
 }
 
@@ -479,6 +513,11 @@ func (s *SQLiteStore) cleanupSlice(ctx context.Context, tailnetID string, cutoff
 	if upTo > cutoff {
 		upTo = cutoff
 	}
+	dropped, err := dropAheadHours(ctx, tx, tailnetID, upTo)
+	if err != nil {
+		return 0, false, err
+	}
+	defer s.hourCache.invalidate(tailnetID, dropped)
 	var total int64
 	for _, table := range []string{"node_pairs", "bandwidth", "bandwidth_by_node", "traffic_stats"} {
 		result, err := tx.ExecContext(ctx,
@@ -495,18 +534,20 @@ func (s *SQLiteStore) cleanupSlice(ctx context.Context, tailnetID string, cutoff
 	}
 	// Keep the hourly rollups in step with the minute rows in the same
 	// commit. Graph reads take closed hours from node_pair_hours, so a slice
-	// that deleted minute rows but left their rollups would let a read see
-	// data that retention already removed.
+	// that deleted minute rows but left their rollups in use would let a
+	// read see data that retention already removed. The hour this slice
+	// splits is read from minute rows until Cleanup rebuilds it once.
 	if err := pruneBucketRows(ctx, tx, tailnetID, upTo); err != nil {
 		return 0, false, err
 	}
-	if _, err := pruneHourRollups(ctx, tx, tailnetID, upTo); err != nil {
+	if err := deferHourRollups(ctx, tx, tailnetID, upTo); err != nil {
 		return 0, false, err
 	}
-	if err := s.commitWrite(tx, tailnetID); err != nil {
+	below := (upTo/hourSeconds)*hourSeconds + hourSeconds
+	if err := s.commitPrune(tx, tailnetID, below); err != nil {
 		return 0, false, fmt.Errorf("failed to commit cleanup: %w", err)
 	}
-	s.hourCache.invalidateBelow(tailnetID, (upTo/hourSeconds)*hourSeconds+hourSeconds)
+	s.hourCache.invalidateBelow(tailnetID, below)
 	return total, upTo >= cutoff, nil
 }
 

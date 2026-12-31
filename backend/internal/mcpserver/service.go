@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rajsinghtech/tsflow/backend/internal/access"
+	"github.com/rajsinghtech/tsflow/backend/internal/accesslog"
 	"github.com/rajsinghtech/tsflow/backend/internal/config"
 	"github.com/rajsinghtech/tsflow/backend/internal/handlers"
 )
@@ -22,7 +23,8 @@ const instructions = "Read-only TSFlow flow data. Tailnet allowlists match the R
 	"Physical transport is excluded unless trafficTypes includes physical. DERP relays are labeled DERP relay. " +
 	"Omitting trafficTypes includes exit traffic, while the TSFlow UI defaults to virtual and subnet; pass [virtual, subnet] to match the screen. " +
 	"new_connections looks back 24h by default where the UI and REST use 7d. " +
-	"Pass tailnet when more than one tailnet is configured. Windows default to the last hour and cannot exceed 7 days."
+	"Pass tailnet when more than one tailnet is configured. Windows default to the last hour and cannot exceed 7 days. " +
+	"When a result has complete=false, part of the window is missing from storage and incompleteReason says why."
 
 // Options configures the /mcp route.
 type Options struct {
@@ -105,7 +107,12 @@ func New(h *handlers.Handlers, version string) *Service {
 		schemas: mcp.NewSchemaCache(),
 	}
 	s.http = mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		return s.serverFor(viewerFrom(r.Context()))
+		v := viewerFrom(r.Context())
+		server := s.serverFor(v)
+		if rec := accesslog.From(r.Context()); rec != nil {
+			server.AddReceivingMiddleware(s.accessLog(rec, v))
+		}
+		return server
 	}, &mcp.StreamableHTTPOptions{Stateless: true})
 	return s
 }

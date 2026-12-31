@@ -9,12 +9,17 @@ import { statsSummary } from '#lib/stores/stats-store';
 import { dataSourceStore } from '#lib/stores/data-source-store';
 import {
 	chooseTailnet,
+	readableTailnetLabel,
+	unknownTailnet,
 	hrefWithTailnet,
 	searchWithTailnet,
 	tailnetSubtitle,
 	type TailnetInfo
 } from '#lib/services/tailnet-query';
+import { flowsDisabled } from '#lib/stores/flows-off';
 import {
+	currentTailnet,
+	unknownTailnetId,
 	resetTailnetCaches,
 	resetTailnetStateForTests,
 	selectTailnet,
@@ -284,5 +289,55 @@ describe('tailnet display names', () => {
 		expect(list[0]).toMatchObject({ id: 'home', displayName: 'Home', tailnet: 'home.example.com' });
 		expect(list[1]).toMatchObject({ id: 'lab', displayName: 'lab.example.com' });
 		expect('tailnet' in list[1]).toBe(false);
+	});
+});
+
+describe('unknown tailnet in a link', () => {
+	it('reports the id and still falls back', async () => {
+		tailnetList = [tailnet('home', 'Home'), tailnet('lab', 'Lab')];
+		setTailnetSearchReader(() => '?tailnet=nope');
+		await tailscaleService.getDevices();
+		expect(get(unknownTailnetId)).toBe('nope');
+		expect(get(selectedTailnetId)).toBe('home');
+		await selectTailnet('lab');
+		expect(get(unknownTailnetId)).toBeNull();
+	});
+
+	it('reports it when only one tailnet is visible', async () => {
+		setTailnetSearchReader(() => '?tailnet=lab');
+		await tailscaleService.getDevices();
+		expect(get(unknownTailnetId)).toBe('lab');
+		expect(get(currentTailnet)?.id).toBe('default');
+	});
+
+	it('stays quiet for a known id, no id, or no list', () => {
+		const list = [tailnet('home', 'Home')];
+		expect(unknownTailnet(list, 'home')).toBeNull();
+		expect(unknownTailnet(list, null)).toBeNull();
+		expect(unknownTailnet([], 'lab')).toBeNull();
+	});
+});
+
+describe('tailnet labels and flow collection', () => {
+	it('labels an opaque tailnet id with the configured id', async () => {
+		tailnetList = [
+			tailnet('prod', 'T1234abcd11CNTRL'),
+			{ ...tailnet('lab', 'Lab'), tailnet: 'T5678abcd11CNTRL' }
+		];
+		await tailscaleService.getDevices();
+		expect(get(tailnets)[0]).toMatchObject({ displayName: 'prod', tailnet: 'T1234abcd11CNTRL' });
+		expect(get(tailnets)[1]).toMatchObject({ displayName: 'Lab', tailnet: 'T5678abcd11CNTRL' });
+		expect(readableTailnetLabel('default', 'T1234abcd11CNTRL')).toBe('T1234abcd11CNTRL');
+		expect(readableTailnetLabel('lab', 'lab.example.com')).toBe('lab.example.com');
+	});
+
+	it('follows whether the current tailnet collects flows', async () => {
+		tailnetList = [tailnet('home', 'Home'), { id: 'sandbox', displayName: 'Sandbox', poller: { running: true, flowBackend: 'off' } }];
+		await tailscaleService.getDevices();
+		expect(get(flowsDisabled)).toBe(false);
+		await selectTailnet('sandbox');
+		expect(get(flowsDisabled)).toBe(true);
+		await selectTailnet('home');
+		expect(get(flowsDisabled)).toBe(false);
 	});
 });

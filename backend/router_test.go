@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	proxyAddr = "192.0.2.10:4000"
+	proxyAddr = "100.64.1.10:4000"
 	userHdr   = "X-Test-User"
 )
 
@@ -45,7 +45,7 @@ func proxiedEnv() map[string]string {
 		"TSFLOW_MCP_ENABLED":            "true",
 		"TSFLOW_ACCESS_MODE":            "header",
 		"TSFLOW_ACCESS_GRANTS":          "identity",
-		"TSFLOW_ACCESS_TRUSTED_PROXIES": "192.0.2.0/24",
+		"TSFLOW_ACCESS_TRUSTED_PROXIES": "100.64.1.0/24",
 		"TSFLOW_ACCESS_USER_HEADER":     userHdr,
 		"TSFLOW_ACCESS_LOCAL_WHOIS":     "off",
 		"TSFLOW_AUDIT_ENABLED":          "true",
@@ -94,8 +94,8 @@ func newRouterFixture(t *testing.T, env map[string]string) *routerFixture {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "tailnets.yaml")
 	if err := os.WriteFile(file, []byte(`tailnets:
-  - {id: alpha, tailnet: alpha.example, api_key_env: ROUTER_TEST_KEY}
-  - {id: beta, tailnet: beta.example, api_key_env: ROUTER_TEST_KEY}
+  - {id: alpha, tailnet: alpha.example.com, api_key_env: ROUTER_TEST_KEY}
+  - {id: beta, tailnet: beta.example.com, api_key_env: ROUTER_TEST_KEY}
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -247,9 +247,9 @@ func TestRouterGuardsEveryDataRoute(t *testing.T) {
 		}
 		path := strings.Join(parts, "/") + "?tailnet=alpha"
 		// A client address per route keeps the rate limit out of the way.
-		fwd := map[string]string{"X-Forwarded-For": fmt.Sprintf("198.51.100.%d", i%250+1)}
+		fwd := map[string]string{"X-Forwarded-For": fmt.Sprintf("100.64.2.%d", i%250+1)}
 		wantStatus(t, r, call{method: rt.Method, path: path, headers: fwd}, http.StatusForbidden)
-		wantStatus(t, r, call{method: rt.Method, path: path, user: "ada@example.com", from: "203.0.113.5:4000", headers: fwd}, http.StatusForbidden)
+		wantStatus(t, r, call{method: rt.Method, path: path, user: "ada@example.com", from: "100.64.3.5:4000", headers: fwd}, http.StatusForbidden)
 		checked++
 	}
 	if checked < 30 {
@@ -377,12 +377,12 @@ func TestRouterMiddleware(t *testing.T) {
 	if cc := w.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
 		t.Errorf("Cache-Control = %q", cc)
 	}
-	wantStatus(t, r, call{path: "/api/tailnets", user: "ada@example.com", headers: map[string]string{"Origin": "https://evil.example"}}, http.StatusForbidden)
+	wantStatus(t, r, call{path: "/api/tailnets", user: "ada@example.com", headers: map[string]string{"Origin": "https://evil.example.com"}}, http.StatusForbidden)
 }
 
 func TestRouterRateLimitsPerForwardedClient(t *testing.T) {
 	r := newRouterFixture(t, proxiedEnv()).router(t, nil)
-	one := map[string]string{"X-Forwarded-For": "198.51.100.1"}
+	one := map[string]string{"X-Forwarded-For": "100.64.2.1"}
 	limited := false
 	for range 150 {
 		// Anonymous requests count too: the limit runs before access checks.
@@ -394,10 +394,10 @@ func TestRouterRateLimitsPerForwardedClient(t *testing.T) {
 	if !limited {
 		t.Fatal("/api is not rate limited")
 	}
-	wantStatus(t, r, call{path: "/api/whoami", user: "ada@example.com", headers: map[string]string{"X-Forwarded-For": "198.51.100.2"}}, http.StatusOK)
+	wantStatus(t, r, call{path: "/api/whoami", user: "ada@example.com", headers: map[string]string{"X-Forwarded-For": "100.64.2.2"}}, http.StatusOK)
 	wantStatus(t, r, call{path: "/health", headers: one}, http.StatusOK)
 	c := mcpCall("whoami", `{}`, "ada@example.com")
-	c.headers["X-Forwarded-For"] = "198.51.100.1"
+	c.headers["X-Forwarded-For"] = "100.64.2.1"
 	wantStatus(t, r, c, http.StatusOK) // separate budget
 }
 

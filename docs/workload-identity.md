@@ -70,6 +70,8 @@ The client id and the audience are not secrets. The ID token is. The file format
 
 A file and an inline token together are a startup error. Audience may be set next to a file or an inline token. That is the Kubernetes shape: the projected token's audience is also recorded in config, and startup checks that the JWT `aud` claim includes it. Audience without a token is platform discovery. On GCP metadata, AWS STS `GetWebIdentityToken`, or GitHub Actions, omit the token and set the audience.
 
+A missing or invalid token file in a tailnets file stops startup. Set `TSFLOW_ISOLATE_TAILNET_FAILURES=true` to start the other tailnets and retry that one every minute.
+
 On Kubernetes, the usual source is a projected service account token whose audience is the federated identity's audience. tsflow reads that file again before the cached JWT expires. It does not ask the platform for another token.
 
 OAuth scopes on a WIF entry are ignored. The federated identity already has its scopes.
@@ -78,7 +80,7 @@ OAuth scopes on a WIF entry are ignored. The federated identity already has its 
 
 The process environment is still the default source for every tailnet. A tailnets file entry inherits any flow field it leaves unset, including the prefix. A file that only sets `s3_prefix` (or `prefix`, the same field) keeps today's behavior: one backend, one bucket, one credential, and a per-tailnet prefix.
 
-An entry may override `flow_backend` (`api`, `s3`, or `gcs`), `bucket`, `region`, `endpoint`, `s3_auth` (`static`, `aws_default`, or `gcs_adc`), `role_arn`, and `web_identity_token_file`. Static access keys are not per entry. They stay on `TSFLOW_S3_ACCESS_KEY_ID` and `TSFLOW_S3_SECRET_ACCESS_KEY`. `TSFLOW_S3_PATH_STYLE`, lookback, and the object cap stay process-wide too. Path style still follows the auth mode when that variable is unset and the entry changes backend or auth: `aws_default` uses virtual-hosted style, static S3 keeps path style.
+An entry may override `flow_backend` (`api`, `s3`, `gcs`, or `off`), `bucket`, `region`, `endpoint`, `s3_auth` (`static`, `aws_default`, or `gcs_adc`), `role_arn`, and `web_identity_token_file`. Static access keys are not per entry. They stay on `TSFLOW_S3_ACCESS_KEY_ID` and `TSFLOW_S3_SECRET_ACCESS_KEY`. `TSFLOW_S3_PATH_STYLE`, lookback, and the object cap stay process-wide too. Path style still follows the auth mode when that variable is unset and the entry changes backend or auth: `aws_default` uses virtual-hosted style, static S3 keeps path style.
 
 | `TSFLOW_S3_AUTH` | Status | Reader |
 | --- | --- | --- |
@@ -293,9 +295,9 @@ Object storage:
 
 Per-tailnet flow fields use the same combinations, with the tailnet id in the message:
 
-- `flow_backend` must be `api`, `s3`, or `gcs`. `s3_auth` must be `static`, `aws_default`, or `gcs_adc`.
+- An entry's `flow_backend` must be `api`, `s3`, `gcs`, or `off`. `s3_auth` must be `static`, `aws_default`, or `gcs_adc`.
 - `prefix` and `s3_prefix` may both be set only when the values match.
-- `flow_backend: api` rejects bucket, region, endpoint, `s3_auth`, `role_arn`, and `web_identity_token_file`. A prefix on an API tailnet is still accepted.
+- `flow_backend: api` and `flow_backend: off` reject bucket, region, endpoint, `s3_auth`, `role_arn`, and `web_identity_token_file`. A prefix on such a tailnet is still accepted.
 - Object store fields with no backend, while the process backend is `api`, are rejected. The entry has to set `flow_backend`.
 - `gcs` requires a bucket, `s3_auth` of `gcs_adc` or empty, and rejects an endpoint, a role ARN, a web identity token file, and the static key variables named above.
 - `gcs_adc` with backend `s3` is rejected. `aws_default` requires backend `s3`, a bucket, and a region, and rejects those static key variables.

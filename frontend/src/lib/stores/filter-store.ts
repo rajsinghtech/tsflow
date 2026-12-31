@@ -92,6 +92,15 @@ function createFilterStore() {
 				searchDebounceTimer = null;
 			}, SEARCH_DEBOUNCE_MS);
 		},
+		// restoreSearch applies a search from a link without the debounce.
+		restoreSearch: (search: string) => {
+			if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+			searchDebounceTimer = null;
+			update((s) => ({ ...s, search }));
+			debouncedSearchStore.set(search);
+		},
+		// restoreTrafficTypes applies a link's types and leaves the saved preference.
+		restoreTrafficTypes: (trafficTypes: TrafficType[]) => update((s) => ({ ...s, trafficTypes })),
 		setProtocols: (protocols: Protocol[]) => update((s) => ({ ...s, protocols })),
 		toggleProtocol: (protocol: Protocol) =>
 			update((s) => ({

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canJumpToLatest, coverageNote, dataSpans, emptyRangeReason, intentRange, jumpWindowMs, rangeCoverage, storedRangeLabel } from './range-coverage';
+import { unfilledSpan, canJumpToLatest, coverageNote, dataSpans, emptyRangeReason, intentRange, jumpWindowMs, rangeCoverage, storedRangeLabel } from './range-coverage';
 
 const H = 60 * 60 * 1000;
 const t0 = Date.parse('2026-10-05T00:00:00.000Z');
@@ -126,5 +126,29 @@ describe('empty range', () => {
 		expect(canJumpToLatest({ kind: 'none', reason: 'no-data' }, false, null)).toBe(false);
 		expect(canJumpToLatest({ kind: 'full' }, true, coverage)).toBe(false);
 		expect(canJumpToLatest({ kind: 'full' }, false, coverage)).toBe(true);
+	});
+});
+
+describe('backlog coverage', () => {
+	const backlog = { start: at(24), end: at(40) };
+	it('reads the unfilled span from poller status', () => {
+		expect(unfilledSpan({ unfilled: { start: '2026-10-06T00:00:00Z', end: '2026-10-06T16:00:00Z' } })).toEqual(backlog);
+		expect(unfilledSpan({})).toBeNull();
+		expect(unfilledSpan(null)).toBeNull();
+		expect(unfilledSpan({ unfilled: { start: 'x', end: 'y' } })).toBeNull();
+	});
+	it('explains a gap inside the backlog', () => {
+		const result = rangeCoverage(at(28), at(30), coverage, dataSpans(points), backlog);
+		expect(result).toEqual({ kind: 'none', reason: 'backlog', backlog });
+		expect(coverageNote(result, coverage, 'utc')?.text).toBe('Backlog replaying');
+		expect(coverageNote(result, coverage, 'utc')?.detail).toContain('Oct 6');
+		expect(emptyRangeReason(result)).toContain('still being ingested');
+	});
+	it('flags a partly filled backlog that looks covered', () => {
+		const result = rangeCoverage(at(22), at(26), coverage, null, backlog);
+		expect(result).toEqual({ kind: 'partial', coveredMs: 2 * H, totalMs: 4 * H, reason: 'backlog', backlog });
+	});
+	it('leaves windows outside the backlog alone', () => {
+		expect(rangeCoverage(at(40), at(44), coverage, dataSpans(points), backlog)).toEqual({ kind: 'full' });
 	});
 });

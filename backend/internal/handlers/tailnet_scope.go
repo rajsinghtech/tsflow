@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rajsinghtech/tsflow/backend/internal/access"
+	"github.com/rajsinghtech/tsflow/backend/internal/accesslog"
 	"github.com/rajsinghtech/tsflow/backend/internal/database"
 	"github.com/rajsinghtech/tsflow/backend/internal/services"
 )
@@ -124,6 +125,12 @@ func unknownTailnet(id string) error {
 func (h *Handlers) bindTailnet(c *gin.Context) (tailnetScope, bool) {
 	ident, restricted := access.FromGin(c)
 	binding, err := h.BindTailnet(restricted, ident.Allow, c.Query("tailnet"))
+	// The UI omits the parameter when the list it was shown has one tailnet,
+	// which is also the case for a viewer granted one of several.
+	var missing *TailnetError
+	if restricted && ident.ExtendedGrants && errors.As(err, &missing) && missing.Status == http.StatusBadRequest && len(missing.Tailnets) == 1 {
+		binding, err = h.BindTailnet(restricted, ident.Allow, missing.Tailnets[0])
+	}
 	if err != nil {
 		var te *TailnetError
 		if !errors.As(err, &te) {
@@ -137,6 +144,7 @@ func (h *Handlers) bindTailnet(c *gin.Context) (tailnetScope, bool) {
 		c.JSON(te.Status, body)
 		return tailnetScope{}, false
 	}
+	accesslog.SetTailnet(c.Request.Context(), binding.ID)
 	return tailnetScope{id: binding.ID, service: binding.Service, poller: binding.Poller}, true
 }
 
@@ -168,6 +176,10 @@ type TailnetPollerStatus struct {
 	FlowBackend   string    `json:"flowBackend"`
 	LastError     string    `json:"lastError,omitempty"`
 	LastErrorTime time.Time `json:"lastErrorTime,omitzero"`
+
+	Cursor         time.Time          `json:"cursor,omitzero" jsonschema:"Poll cursor. Flow logs before it have been read."`
+	PendingObjects int                `json:"pendingObjects,omitempty" jsonschema:"Flow log objects waiting to be ingested."`
+	Unfilled       *services.TimeSpan `json:"unfilled,omitempty" jsonschema:"Time span whose flow logs are not all ingested yet, for example while a backlog replays. Newer data may already be stored after it."`
 }
 
 // TailnetSummary is one configured tailnet without credentials.
@@ -256,6 +268,10 @@ func pollerStatus(p *services.Poller) TailnetPollerStatus {
 	if t := timeStat(stats["lastErrorTime"]); !t.IsZero() {
 		status.LastErrorTime = t
 	}
+	progress := p.IngestProgress()
+	status.Cursor = progress.Cursor
+	status.PendingObjects = progress.PendingObjects
+	status.Unfilled = progress.Unfilled
 	return status
 }
 

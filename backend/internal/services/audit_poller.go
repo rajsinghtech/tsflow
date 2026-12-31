@@ -74,6 +74,8 @@ type AuditPoller struct {
 	failures map[string]int
 	cancel   context.CancelFunc
 	done     chan struct{}
+
+	pollErrors int64
 }
 
 func newAuditPoller(tailnetID string, src config.AuditSource, store *audit.Store, cfg config.Audit) *AuditPoller {
@@ -173,6 +175,7 @@ func (p *AuditPoller) PollOnce(ctx context.Context) error {
 	p.status.EventsIngested += int64(events)
 	p.status.ObjectsIngested += int64(objects)
 	if err != nil {
+		p.pollErrors++
 		p.status.LastError = err.Error()
 		p.status.LastErrorTime = p.now()
 		return err
@@ -401,13 +404,25 @@ func NewAuditManager(ctx context.Context, cfg config.Audit, specs []config.Tailn
 	}
 	m := &AuditManager{store: store, retention: cfg.Retention, pollers: map[string]*AuditPoller{}, now: time.Now}
 	only := len(specs) == 1
+	fail := func(p *AuditPoller, err error) error {
+		if reg == nil || !reg.isolate {
+			return err
+		}
+		log.Printf("ERROR audit ingest for %s stays off until restart: %v", p.tailnetID, err)
+		p.status.LastError = err.Error()
+		p.status.LastErrorTime = p.now()
+		return nil
+	}
 	for _, spec := range specs {
 		src := spec.ResolveAudit(cfg.Default, only)
 		p := newAuditPoller(spec.ID, src, store, cfg)
 		switch src.Backend {
 		case config.AuditBackendGCS, config.AuditBackendS3:
 			if src.Bucket == "" {
-				return nil, fmt.Errorf("tailnet %q audit: bucket is required for backend %s", spec.ID, src.Backend)
+				if err := fail(p, fmt.Errorf("tailnet %q audit: bucket is required for backend %s", spec.ID, src.Backend)); err != nil {
+					return nil, err
+				}
+				break
 			}
 			auth := src.Auth
 			if src.Backend == config.AuditBackendGCS {
@@ -424,13 +439,19 @@ func NewAuditManager(ctx context.Context, cfg config.Audit, specs []config.Tailn
 				MaxObjects:           cfg.MaxObjects,
 			})
 			if err != nil {
-				return nil, fmt.Errorf("tailnet %q audit object store: %w", spec.ID, err)
+				if err := fail(p, fmt.Errorf("tailnet %q audit object store: %w", spec.ID, err)); err != nil {
+					return nil, err
+				}
+				break
 			}
 			p.blobs = source.blobs
 		case config.AuditBackendAPI:
 			entry, ok := reg.Get(spec.ID)
 			if !ok || entry.Service == nil || !entry.Service.HasCredentials() {
-				return nil, fmt.Errorf("tailnet %q audit: backend api needs API credentials with logs:configuration:read", spec.ID)
+				if err := fail(p, fmt.Errorf("tailnet %q audit: backend api needs API credentials with logs:configuration:read", spec.ID)); err != nil {
+					return nil, err
+				}
+				break
 			}
 			p.api = entry.Service
 		}

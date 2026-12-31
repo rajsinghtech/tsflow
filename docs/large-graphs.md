@@ -31,3 +31,18 @@ Svelte Flow still draws the cards and the bezier edges, same as a small graph. A
 A full graph at or below 300 nodes and 1,500 edges still uses network simplex and spline routing, so those coordinates stay put. Above either limit the layout is the same layered, top-to-bottom pass with the same spacing and crossing sweep, but ELK places nodes with Brandes-Köpf and routes with polylines. Network simplex on a hubby 1,000-node graph was about 11 seconds; the spline routes were never drawn, because Svelte Flow paints its own curves. A refresh that only adds or removes a few nodes keeps the coordinates it already has and sets the newcomers beside a neighbor.
 
 Graphs at or below `FULL_GRAPH_NODE_THRESHOLD` (1,200) never enter the grouped path. The faster placement is what keeps that full layout under a couple of seconds, which is why the cutoff stays here.
+
+## Grouping on the server
+
+The Traffic page asks `/api/flow-logs/aggregated` for `graph=auto`. At or below the same 1,200-node cutoff the server returns the ordinary response, every flow included. Above it the server builds the same groups (`backend/internal/handlers/graph_model.go`) and returns those, the devices that fit no group, the edges between them, and totals for the whole window. `backend/internal/handlers/testdata/graph-parity.json` is checked by both the Go and the frontend tests so the two groupings stay the same.
+
+With a grouped graph:
+
+- `flows` holds the 200 largest flows, and `metadata.truncated` and `metadata.totalCount` say so. The log table labels its count, totals and sorting as covering only those.
+- Opening a group repeats the request with `expand=<group id>` for each open group.
+- Selecting a device or connection loads all of its flows with `graph=detail&node=<id>` (plus `peer=<id>` for a connection).
+- Search and the "My devices" scope first load `graph=nodes`, match in the browser with the usual search code, and then ask for the flows touching the matches (`digest` plus a `match` bitmap over that node list). A result of up to 1,200 nodes comes back whole; a larger one comes back grouped. A `port:` search is sent to the server as `ports`, which keeps only connections on those ports.
+- When nothing matches, `graph=types` lists which switched-off traffic types each node has, so the page can offer them.
+- "Load all flows" fetches the ordinary full response.
+
+Requests without `graph` are unchanged. The server keeps the last few grouped graphs for five minutes so follow-up requests (`snapshot=<id>`) read the same data. Graph responses are not cached by the browser.

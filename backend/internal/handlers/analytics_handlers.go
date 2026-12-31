@@ -14,16 +14,22 @@ import (
 )
 
 type rankMetadata struct {
-	Start        time.Time `json:"start"`
-	End          time.Time `json:"end"`
-	Tailnet      string    `json:"tailnet"`
-	Limit        int       `json:"limit"`
-	Offset       int       `json:"offset"`
-	Count        int       `json:"count"`
-	HasMore      bool      `json:"hasMore"`
-	Sort         string    `json:"sort"`
-	TrafficTypes []string  `json:"trafficTypes,omitempty"`
-	Query        string    `json:"q,omitempty"`
+	Start        time.Time   `json:"start"`
+	End          time.Time   `json:"end"`
+	Tailnet      string      `json:"tailnet"`
+	Limit        int         `json:"limit"`
+	Offset       int         `json:"offset"`
+	Count        int         `json:"count"`
+	HasMore      bool        `json:"hasMore"`
+	Sort         string      `json:"sort"`
+	TrafficTypes []string    `json:"trafficTypes,omitempty"`
+	Query        string      `json:"q,omitempty"`
+	HourlyOnly   *HourlyOnly `json:"hourlyOnly,omitempty"`
+}
+
+func (m rankMetadata) tiered(c *gin.Context) rankMetadata {
+	m.HourlyOnly = hourlyOnlyOf(c)
+	return m
 }
 
 // rankMaxSearchLen bounds the q search text.
@@ -39,7 +45,7 @@ func (h *Handlers) GetRankedTalkers(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Database not configured"})
 		return
 	}
-	startTime, endTime, err := h.parseTimeRange(c)
+	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -56,7 +62,7 @@ func (h *Handlers) GetRankedTalkers(c *gin.Context) {
 	if !h.applyRankSearch(tn.poller, c.Query("q"), &query) {
 		c.JSON(http.StatusOK, gin.H{
 			"talkers":  []database.RankedTalker{},
-			"metadata": rankMeta(tn.id, startTime, endTime, query, 0, false),
+			"metadata": rankMeta(tn.id, startTime, endTime, query, 0, false).tiered(c),
 		})
 		return
 	}
@@ -78,7 +84,7 @@ func (h *Handlers) GetRankedTalkers(c *gin.Context) {
 	talkers = h.resolveRankedTalkers(tn.poller, talkers, query.Sort)
 	c.JSON(http.StatusOK, gin.H{
 		"talkers":  talkers,
-		"metadata": rankMeta(tn.id, startTime, endTime, query, len(talkers), hasMore),
+		"metadata": rankMeta(tn.id, startTime, endTime, query, len(talkers), hasMore).tiered(c),
 	})
 }
 
@@ -92,7 +98,7 @@ func (h *Handlers) GetRankedPairs(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Database not configured"})
 		return
 	}
-	startTime, endTime, err := h.parseTimeRange(c)
+	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -109,7 +115,7 @@ func (h *Handlers) GetRankedPairs(c *gin.Context) {
 	if !h.applyRankSearch(tn.poller, c.Query("q"), &query) {
 		c.JSON(http.StatusOK, gin.H{
 			"pairs":    []database.RankedPair{},
-			"metadata": rankMeta(tn.id, startTime, endTime, query, 0, false),
+			"metadata": rankMeta(tn.id, startTime, endTime, query, 0, false).tiered(c),
 		})
 		return
 	}
@@ -131,7 +137,7 @@ func (h *Handlers) GetRankedPairs(c *gin.Context) {
 	pairs = h.resolveRankedPairs(tn.poller, pairs, query.Sort)
 	c.JSON(http.StatusOK, gin.H{
 		"pairs":    pairs,
-		"metadata": rankMeta(tn.id, startTime, endTime, query, len(pairs), hasMore),
+		"metadata": rankMeta(tn.id, startTime, endTime, query, len(pairs), hasMore).tiered(c),
 	})
 }
 

@@ -25,11 +25,13 @@ type newPairMetadata struct {
 	TrafficTypes []string  `json:"trafficTypes,omitempty"`
 	// LookbackStart is start minus the lookback. DataStart is the oldest
 	// stored minute. LookbackComplete is false when stored data begins after
-	// LookbackStart: a pair seen only before DataStart cannot be ruled out,
-	// so some listed pairs may not be new.
-	LookbackStart    time.Time  `json:"lookbackStart"`
-	DataStart        *time.Time `json:"dataStart,omitempty"`
-	LookbackComplete bool       `json:"lookbackComplete"`
+	// LookbackStart or part of the lookback is not ingested yet: a pair seen
+	// only in the missing time cannot be ruled out, so some listed pairs may
+	// not be new.
+	LookbackStart    time.Time   `json:"lookbackStart"`
+	DataStart        *time.Time  `json:"dataStart,omitempty"`
+	LookbackComplete bool        `json:"lookbackComplete"`
+	HourlyOnly       *HourlyOnly `json:"hourlyOnly,omitempty"`
 }
 
 // GetNewPairs lists src/dst pairs first seen in the selected window.
@@ -42,7 +44,7 @@ func (h *Handlers) GetNewPairs(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Database not configured"})
 		return
 	}
-	startTime, endTime, err := h.parseTimeRange(c)
+	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -60,9 +62,11 @@ func (h *Handlers) GetNewPairs(c *gin.Context) {
 		query.User = scope.login
 		query.ExactUser = true
 	}
+	query.Aliases = newPairAliases(tn.poller)
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), DefaultQueryTimeout)
 	defer cancel()
+	lookbackStart, dataStart, lookbackComplete := h.lookbackCoverage(ctx, tn.id, startTime, query.Lookback)
 	pairs, hasMore, err := h.store.ListNewPairs(ctx, tn.id, startTime, endTime, query)
 	if err != nil {
 		if writeContextError(c, err) {
@@ -75,8 +79,8 @@ func (h *Handlers) GetNewPairs(c *gin.Context) {
 	if pairs == nil {
 		pairs = []database.NewPair{}
 	}
+	pairs = h.resolveNewPairs(tn.poller, query.Aliases, pairs)
 	labelNewPairs(pairs)
-	lookbackStart, dataStart, lookbackComplete := h.lookbackCoverage(ctx, tn.id, startTime, query.Lookback)
 	c.JSON(http.StatusOK, gin.H{
 		"pairs": pairs,
 		"metadata": newPairMetadata{
@@ -92,6 +96,7 @@ func (h *Handlers) GetNewPairs(c *gin.Context) {
 			LookbackStart:    lookbackStart,
 			DataStart:        dataStart,
 			LookbackComplete: lookbackComplete,
+			HourlyOnly:       hourlyOnlyOf(c),
 		},
 	})
 }
@@ -192,5 +197,7 @@ func (h *Handlers) lookbackCoverage(ctx context.Context, tailnetID string, start
 		earliest := dataRange.Earliest
 		dataStart = &earliest
 	}
-	return lookbackStart, dataStart, dataStart != nil && !dataStart.After(lookbackStart)
+	complete := dataStart != nil && !dataStart.After(lookbackStart) &&
+		!h.pollerFor(tailnetID).IngestProgress().Missing(lookbackStart, start)
+	return lookbackStart, dataStart, complete
 }

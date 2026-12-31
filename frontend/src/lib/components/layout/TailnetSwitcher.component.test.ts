@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import { writable } from 'svelte/store';
+import { writable, type Writable } from 'svelte/store';
 import type { TailnetInfo } from '#lib/services/tailnet-query';
 
 const stores = vi.hoisted(() => ({
@@ -25,6 +25,7 @@ vi.mock('#lib/stores/tailnet-store', () => {
 import TailnetSwitcher from './TailnetSwitcher.svelte';
 import { page } from '$app/state';
 import { selectTailnet } from '#lib/stores/tailnet-store';
+import { auditAllowed } from '#lib/stores/viewer-store';
 
 
 const running = { running: true, lastError: '' };
@@ -128,5 +129,36 @@ describe('TailnetSwitcher', () => {
 		window.dispatchEvent(new PopStateEvent('popstate'));
 		await tick();
 		expect(vi.mocked(selectTailnet)).toHaveBeenCalledTimes(2);
+	});
+
+	it('marks a tailnet that collects no flow logs', async () => {
+		const { button, options } = await open([
+			{ id: 'sandbox', displayName: 'Sandbox', poller: { running: true, flowBackend: 'off' } },
+			{ id: 'lab', displayName: 'Lab', poller: running }
+		]);
+		expect(button?.title).toBe('No flow logs');
+		expect(options[0]).toEqual(['Sandbox', 'sandbox', 'No flow logs']);
+		auditAllowed.set(true);
+		await tick();
+		expect(document.querySelector('[role="option"]')?.textContent).toContain('Audit only');
+		auditAllowed.set(false);
+	});
+
+	it('shows a startup error ahead of the no-flows label', async () => {
+		const { button, options } = await open([
+			{ id: 'sandbox', displayName: 'Sandbox', poller: { running: false, flowBackend: 'off', lastError: 'token file missing' } },
+			{ id: 'lab', displayName: 'Lab', poller: running }
+		]);
+		expect(button?.title).toBe('token file missing');
+		expect(button?.querySelector('span')?.className).toContain('bg-destructive');
+		expect(options[0]).toEqual(['Sandbox', 'sandbox', 'token file missing']);
+	});
+
+	it('names a single tailnet only when it has a display name', async () => {
+		await open([{ id: 'lab', displayName: 'Lab', tailnet: 'lab.example.com', poller: running }]);
+		expect(target.querySelector('[data-testid="single-tailnet"]')?.textContent).toBe('Lab');
+		(stores.tailnets as Writable<TailnetInfo[]>).set([{ id: 'default', displayName: '-', poller: running }]);
+		await tick();
+		expect(target.querySelector('[data-testid="single-tailnet"]')).toBeNull();
 	});
 });

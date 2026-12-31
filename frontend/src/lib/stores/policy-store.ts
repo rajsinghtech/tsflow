@@ -9,7 +9,9 @@ import type {
 } from '#lib/policy-engine/types';
 import { parsePolicyText } from '#lib/policy-engine/parser';
 import { whatCanAccess, whatHasAccessTo } from '#lib/policy-engine/query';
+import { autogroupsForRole, type Directory } from '#lib/policy-engine/selectors';
 import { apiUrl } from '#lib/services/api-service';
+import { tailscaleService } from '#lib/services/tailscale-service';
 
 // --- Visibility types (local, not from library) ---
 
@@ -108,6 +110,12 @@ export const tailnetUsers = writable<TailnetUser[]>([]);
 
 let policyRequestId = 0;
 
+// Devices and services let the access query connect identities to addresses.
+// They load on the first query.
+let inventory: Pick<Directory, 'devices' | 'services'> = {};
+let inventoryState: 'idle' | 'loading' | 'ready' = 'idle';
+let inventoryGeneration = 0;
+
 export function clearPolicyData(): void {
 	policyRequestId++;
 	policyText.set('');
@@ -116,6 +124,9 @@ export function clearPolicyData(): void {
 	queryResult.set(null);
 	queryText.set('');
 	tailnetUsers.set([]);
+	inventory = {};
+	inventoryState = 'idle';
+	inventoryGeneration++;
 	fetchError.set(null);
 	isParsing.set(false);
 }
@@ -177,17 +188,6 @@ export async function fetchAndRenderPolicy(): Promise<void> {
 				}
 			}
 
-			// Role → autogroup mapping
-			const roleAutogroups: Record<string, string[]> = {
-				owner: ['autogroup:member', 'autogroup:owner', 'autogroup:admin'],
-				admin: ['autogroup:member', 'autogroup:admin'],
-				'it-admin': ['autogroup:member'],
-				'network-admin': ['autogroup:member'],
-				'billing-admin': ['autogroup:member'],
-				member: ['autogroup:member'],
-				auditor: ['autogroup:member']
-			};
-
 			for (const u of users) {
 				if (!u.loginName) continue;
 
@@ -205,7 +205,7 @@ export async function fetchAndRenderPolicy(): Promise<void> {
 				}
 
 				// Create autogroup membership edges based on role
-				const autogroups = roleAutogroups[u.role] ?? ['autogroup:member'];
+				const autogroups = u.type === 'shared' ? [] : autogroupsForRole(u.role);
 				for (const ag of autogroups) {
 					result.graph.edges.push({
 						id: `enriched:${edgeSeq++}`,
@@ -244,6 +244,33 @@ export function renderPolicy(text: string): void {
 	}
 }
 
+/** Loads the policy once for views outside the Policy page. */
+export function ensurePolicyLoaded(): void {
+	if (get(policyGraph) || get(isParsing) || get(fetchError)) return;
+	void fetchAndRenderPolicy();
+}
+
+function loadInventory(): void {
+	if (inventoryState !== 'idle') return;
+	inventoryState = 'loading';
+	const generation = inventoryGeneration;
+	void Promise.all([
+		tailscaleService.getDevices().catch(() => []),
+		tailscaleService.getServicesRecords().catch(() => null)
+	]).then(([devices, found]) => {
+		if (generation !== inventoryGeneration) return;
+		inventoryState = 'ready';
+		// The backend answers an empty list when the device list fails.
+		if (devices.length > 0) {
+			inventory = {
+				devices,
+				services: Object.entries(found?.services ?? {}).map(([name, service]) => ({ ...service, name }))
+			};
+		}
+		if (get(queryText)) runQuery(get(queryText), get(queryDirection));
+	});
+}
+
 export function runQuery(selector: string, direction: 'inbound' | 'outbound'): void {
 	const graph = get(policyGraph);
 	if (!graph || !selector.trim()) {
@@ -252,10 +279,13 @@ export function runQuery(selector: string, direction: 'inbound' | 'outbound'): v
 	}
 	queryText.set(selector);
 	queryDirection.set(direction);
+	loadInventory();
+	if (inventoryState === 'loading') return;
+	const directory: Directory = { users: get(tailnetUsers), ...inventory };
 	const result =
 		direction === 'outbound'
-			? whatCanAccess(graph, selector.trim())
-			: whatHasAccessTo(graph, selector.trim());
+			? whatCanAccess(graph, selector.trim(), undefined, directory)
+			: whatHasAccessTo(graph, selector.trim(), undefined, directory);
 	queryResult.set(result);
 }
 

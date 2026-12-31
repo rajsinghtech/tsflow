@@ -210,21 +210,26 @@ function addDirectionalObservation(
 	link: NetworkLink,
 	source: string,
 	target: string,
-	protocol: ReturnType<typeof getProtocolName>,
+	protocolNumber: number,
 	ports: Set<number>
 ) {
 	if (!link.directions) link.directions = [];
+	const protocol = getProtocolName(protocolNumber);
+	const protoNumber = protocol === 'other' && protocolNumber > 0 ? protocolNumber : undefined;
 
 	const existing = link.directions.find(
 		(direction) =>
-			direction.source === source && direction.target === target && direction.protocol === protocol
+			direction.source === source &&
+			direction.target === target &&
+			direction.protocol === protocol &&
+			direction.protoNumber === protoNumber
 	);
 	if (existing) {
 		for (const port of ports) existing.ports.add(port);
 		return;
 	}
 
-	link.directions.push({ source, target, protocol, ports: new Set(ports) });
+	link.directions.push({ source, target, protocol, ports: new Set(ports), ...(protoNumber ? { protoNumber } : {}) });
 }
 
 function addDirectionalTraffic(link: NetworkLink, traffic: NetworkLog['virtualTraffic'][number], source: string, target: string) {
@@ -243,7 +248,7 @@ function addDirectionalTraffic(link: NetworkLink, traffic: NetworkLog['virtualTr
 		for (const port of traffic.directional?.ports || []) {
 			if (port.port > 0 && port.proto === protocolNumber) ports.add(port.port);
 		}
-		addDirectionalObservation(link, source, target, getProtocolName(protocolNumber), ports);
+		addDirectionalObservation(link, source, target, protocolNumber, ports);
 	}
 }
 

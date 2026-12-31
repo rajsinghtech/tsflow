@@ -40,11 +40,15 @@ func (c *pollerCollector) Describe(ch chan<- *prometheus.Desc) {
 		lastPollRowsDesc, cursorDesc, newestDesc, dbSizeDesc} {
 		ch <- d
 	}
+	for _, d := range ingestDescs {
+		ch <- d
+	}
 }
 
 func (c *pollerCollector) Collect(ch chan<- prometheus.Metric) {
 	if c.store != nil {
 		ch <- prometheus.MustNewConstMetric(dbSizeDesc, prometheus.GaugeValue, float64(c.store.DiskBytes()))
+		collectDiskSpace(ch, c.store)
 	}
 	if c.registry == nil {
 		return
@@ -66,6 +70,7 @@ func (c *pollerCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(pollErrorsDesc, prometheus.CounterValue, float64(s.PollErrors), id)
 		ch <- prometheus.MustNewConstMetric(ingestedDesc, prometheus.CounterValue, float64(s.TotalPolled), id)
 		ch <- prometheus.MustNewConstMetric(lastPollRowsDesc, prometheus.GaugeValue, float64(s.LastPollCount), id)
+		collectBacklog(ch, id, entry.Poller.IngestProgress(), time.Now())
 		if c.store == nil {
 			continue
 		}

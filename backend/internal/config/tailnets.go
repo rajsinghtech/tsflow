@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/rajsinghtech/tsflow/backend/internal/database"
 	"gopkg.in/yaml.v3"
@@ -21,7 +22,10 @@ type TailnetSpec struct {
 	Name string
 	// DisplayName is the optional label from display_name (or displayName)
 	// in the tailnets file. Empty means the UI labels the tailnet by Name.
-	DisplayName       string
+	DisplayName string
+	// SetupError is set when TSFLOW_ISOLATE_TAILNET_FAILURES kept an entry
+	// that failed to resolve. Such a spec has no credentials.
+	SetupError        *TailnetSetupError
 	APIURL            string
 	APIKey            string
 	OAuthClientID     string
@@ -54,6 +58,14 @@ type TailnetSpec struct {
 	// Audit is the optional audit block from the tailnets file. Nil means
 	// the entry has none. Use ResolveAudit for the effective source.
 	Audit *AuditSource
+	// Retention and InitialBackfill override TSFLOW_RETENTION and
+	// TSFLOW_INITIAL_BACKFILL for this tailnet. Nil inherits. A zero
+	// Retention turns cleanup off.
+	Retention       *time.Duration
+	InitialBackfill *time.Duration
+	// MinuteRetention overrides TSFLOW_MINUTE_RETENTION. Zero turns tiered
+	// retention off for this tailnet.
+	MinuteRetention *time.Duration
 }
 
 // ServiceConfig returns the Tailscale client settings for this tailnet.
@@ -161,18 +173,37 @@ func parseTailnetsFile(path string, global *Config) ([]TailnetSpec, error) {
 		return nil, fmt.Errorf("TSFLOW_TAILNETS_FILE %s does not list any tailnets", path)
 	}
 
+	isolate, err := LoadIsolateTailnetFailures()
+	if err != nil {
+		return nil, err
+	}
+	var firstFailure error
+	failed := 0
 	specs := make([]TailnetSpec, 0, len(entries))
 	seen := make(map[string]struct{}, len(entries))
 	for i, entry := range entries {
 		spec, err := entry.resolve(i, global)
 		if err != nil {
-			return nil, fmt.Errorf("TSFLOW_TAILNETS_FILE: %w", err)
+			isolated := false
+			if isolate {
+				spec, isolated = entry.isolatedSpec(i, global, err)
+			}
+			if !isolated {
+				return nil, fmt.Errorf("TSFLOW_TAILNETS_FILE: %w", err)
+			}
+			if firstFailure == nil {
+				firstFailure = err
+			}
+			failed++
 		}
 		if _, ok := seen[spec.ID]; ok {
 			return nil, fmt.Errorf("TSFLOW_TAILNETS_FILE: duplicate tailnet id %q", spec.ID)
 		}
 		seen[spec.ID] = struct{}{}
 		specs = append(specs, spec)
+	}
+	if failed == len(specs) {
+		return nil, fmt.Errorf("TSFLOW_TAILNETS_FILE: no tailnet could be set up: %w", firstFailure)
 	}
 	return specs, nil
 }
@@ -202,6 +233,9 @@ type tailnetFileEntry struct {
 	WebIdentityTokenFile  string
 	Auth                  *tailnetAuthBlock
 	Audit                 *AuditSource
+	Retention             *time.Duration
+	InitialBackfill       *time.Duration
+	MinuteRetention       *time.Duration
 }
 
 type tailnetAuthBlock struct {
@@ -450,6 +484,17 @@ func (e tailnetFileEntry) finish(where string, spec TailnetSpec, global *Config)
 	spec.RoleARN = strings.TrimSpace(e.RoleARN)
 	spec.WebIdentityTokenFile = strings.TrimSpace(e.WebIdentityTokenFile)
 	spec.Audit = e.Audit
+	spec.Retention = e.Retention
+	spec.InitialBackfill = e.InitialBackfill
+	spec.MinuteRetention = e.MinuteRetention
+	if e.MinuteRetention != nil {
+		if err := checkMinuteRetention(where+" minute_retention", *e.MinuteRetention); err != nil {
+			return TailnetSpec{}, err
+		}
+	}
+	if e.InitialBackfill != nil && *e.InitialBackfill <= 0 {
+		return TailnetSpec{}, fmt.Errorf("%s initial_backfill must be positive", where)
+	}
 	if err := validateTailnetFlow(where, spec, global); err != nil {
 		return TailnetSpec{}, err
 	}
@@ -519,6 +564,9 @@ var tailnetEntryFields = map[string]struct{}{
 	"web_identity_token_file":  {},
 	"auth":                     {},
 	"audit":                    {},
+	"retention":                {},
+	"initial_backfill":         {},
+	"minute_retention":         {},
 }
 
 var tailnetAuthFields = map[string]struct{}{
@@ -704,6 +752,15 @@ func entryFromMap(fields map[string]any, index int) (tailnetFileEntry, error) {
 			return tailnetFileEntry{}, err
 		}
 		entry.Audit = block
+	}
+	if entry.Retention, err = durationField(fields, "retention", where); err != nil {
+		return tailnetFileEntry{}, err
+	}
+	if entry.InitialBackfill, err = durationField(fields, "initial_backfill", where); err != nil {
+		return tailnetFileEntry{}, err
+	}
+	if entry.MinuteRetention, err = durationField(fields, "minute_retention", where); err != nil {
+		return tailnetFileEntry{}, err
 	}
 	return entry, nil
 }

@@ -1,0 +1,104 @@
+{
+ "devices": [
+  {"id": "nWeb00001CNTRL", "name": "web-1.example.ts.net", "hostname": "web-1", "user": "", "addresses": ["100.64.0.1"], "tags": ["tag:web", "tag:zz"]},
+  {"id": "nWeb00002CNTRL", "name": "web-2.example.ts.net", "hostname": "web-2", "user": "", "addresses": ["100.64.0.2"], "tags": ["tag:web"]},
+  {"id": "nSolo0001CNTRL", "name": "solo.example.ts.net", "hostname": "solo", "user": "alice@example.com", "addresses": ["100.64.0.3"], "tags": ["tag:solo"]},
+  {"id": "nLap00001CNTRL", "name": "laptop.example.ts.net", "hostname": "laptop", "user": "alice@example.com", "addresses": ["100.64.0.4"], "tags": []},
+  {"id": "nLap00002CNTRL", "name": "desk.example.ts.net", "hostname": "desk", "user": "bob@example.com", "addresses": ["100.64.1.5"], "tags": []},
+  {"id": "nLap00003CNTRL", "name": "kiosk.example.ts.net", "hostname": "kiosk", "user": "", "addresses": ["100.64.1.6"], "tags": []},
+  {"id": "nNoAddr01CNTRL", "name": "ghost.example.ts.net", "hostname": "ghost", "user": "", "addresses": [], "tags": []}
+ ],
+ "services": {
+  "svc:api": {"name": "svc:api", "addrs": ["100.100.0.10", "fd7a:115c:a1e0::10"], "tags": ["tag:web"]},
+  "svc:wiki": {"name": "svc:wiki", "addrs": ["100.100.0.20"]}
+ },
+ "records": {
+  "nas": {"addrs": ["192.0.2.1"]},
+  "printer": {"addrs": ["192.0.2.2"]}
+ },
+ "flows": [
+  {"srcNodeId": "nWeb00001CNTRL", "dstNodeId": "nWeb00002CNTRL", "trafficType": "virtual", "totalTxBytes": 1000, "totalRxBytes": 500, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 1500}], "txPorts": [{"port": 443, "proto": 6, "bytes": 1000}], "rxPorts": [{"port": 444, "proto": 6, "bytes": 500}]},
+  {"srcNodeId": "nLap00001CNTRL", "dstNodeId": "nWeb00001CNTRL", "trafficType": "virtual", "totalTxBytes": 800, "totalRxBytes": 0, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 80, "proto": 6, "bytes": 800}], "txPorts": [{"port": 80, "proto": 6, "bytes": 800}]},
+  {"srcNodeId": "nLap00002CNTRL", "dstNodeId": "nWeb00001CNTRL", "trafficType": "virtual", "totalTxBytes": 0, "totalRxBytes": 700, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 22, "proto": 6, "bytes": 700}], "rxPorts": [{"port": 23, "proto": 6, "bytes": 700}]},
+  {"srcNodeId": "nSolo0001CNTRL", "dstNodeId": "nWeb00002CNTRL", "trafficType": "virtual", "totalTxBytes": 600, "totalRxBytes": 100, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": false, "ports": [{"port": 5432, "proto": 6, "bytes": 700}]},
+  {"srcNodeId": "nWeb00001CNTRL", "dstNodeId": "10.0.0.5", "trafficType": "subnet", "totalTxBytes": 500, "totalRxBytes": 50, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 6379, "proto": 6, "bytes": 550}], "txPorts": [{"port": 6379, "proto": 6, "bytes": 500}], "rxPorts": [{"port": 6380, "proto": 6, "bytes": 50}]},
+  {"srcNodeId": "nWeb00001CNTRL", "dstNodeId": "10.0.0.6", "trafficType": "subnet", "totalTxBytes": 400, "totalRxBytes": 0, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 400}], "txPorts": [{"port": 443, "proto": 6, "bytes": 400}]},
+  {"srcNodeId": "nWeb00002CNTRL", "dstNodeId": "10.0.0.5", "trafficType": "virtual", "totalTxBytes": 300, "totalRxBytes": 30, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 330}], "txPorts": [{"port": 443, "proto": 6, "bytes": 300}], "rxPorts": [{"port": 444, "proto": 6, "bytes": 30}]},
+  {"srcNodeId": "nLap00003CNTRL", "dstNodeId": "100.100.0.10", "trafficType": "virtual", "totalTxBytes": 250, "totalRxBytes": 20, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 270}], "txPorts": [{"port": 443, "proto": 6, "bytes": 250}], "rxPorts": [{"port": 444, "proto": 6, "bytes": 20}]},
+  {"srcNodeId": "nLap00003CNTRL", "dstNodeId": "fd7a:115c:a1e0::10", "trafficType": "virtual", "totalTxBytes": 200, "totalRxBytes": 0, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 200}], "txPorts": [{"port": 443, "proto": 6, "bytes": 200}]},
+  {"srcNodeId": "nLap00002CNTRL", "dstNodeId": "100.100.0.20", "trafficType": "virtual", "totalTxBytes": 150, "totalRxBytes": 0, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 150}], "txPorts": [{"port": 443, "proto": 6, "bytes": 150}]},
+  {"srcNodeId": "nLap00002CNTRL", "dstNodeId": "100.100.0.21", "trafficType": "virtual", "totalTxBytes": 140, "totalRxBytes": 0, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 140}], "txPorts": [{"port": 443, "proto": 6, "bytes": 140}]},
+  {"srcNodeId": "nLap00001CNTRL", "dstNodeId": "192.0.2.1", "trafficType": "subnet", "totalTxBytes": 130, "totalRxBytes": 0, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 130}], "txPorts": [{"port": 443, "proto": 6, "bytes": 130}]},
+  {"srcNodeId": "nLap00001CNTRL", "dstNodeId": "192.0.2.2", "trafficType": "subnet", "totalTxBytes": 120, "totalRxBytes": 0, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 120}], "txPorts": [{"port": 443, "proto": 6, "bytes": 120}]},
+  {"srcNodeId": "internet", "dstNodeId": "nLap00001CNTRL", "trafficType": "exit", "totalTxBytes": 0, "totalRxBytes": 110, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 110}], "rxPorts": [{"port": 444, "proto": 6, "bytes": 110}], "srcDisplayName": "Internet (exit node)"},
+  {"srcNodeId": "nGone0001CNTRL", "dstNodeId": "nWeb00001CNTRL", "trafficType": "virtual", "totalTxBytes": 100, "totalRxBytes": 0, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 100}], "txPorts": [{"port": 443, "proto": 6, "bytes": 100}]},
+  {"srcNodeId": "nGone0002CNTRL", "dstNodeId": "nWeb00001CNTRL", "trafficType": "virtual", "totalTxBytes": 90, "totalRxBytes": 0, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 90}], "txPorts": [{"port": 443, "proto": 6, "bytes": 90}]},
+  {"srcNodeId": "nNoAddr01CNTRL", "dstNodeId": "nWeb00002CNTRL", "trafficType": "virtual", "totalTxBytes": 80, "totalRxBytes": 0, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 80}], "txPorts": [{"port": 443, "proto": 6, "bytes": 80}]},
+  {"srcNodeId": "nWeb00002CNTRL", "dstNodeId": "nWeb00002CNTRL", "trafficType": "virtual", "totalTxBytes": 70, "totalRxBytes": 10, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 9000, "proto": 6, "bytes": 80}], "txPorts": [{"port": 9000, "proto": 6, "bytes": 70}], "rxPorts": [{"port": 9001, "proto": 6, "bytes": 10}]},
+  {"srcNodeId": "nLap00003CNTRL", "dstNodeId": "2001:db8:1:2::1", "trafficType": "subnet", "totalTxBytes": 60, "totalRxBytes": 0, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 60}], "txPorts": [{"port": 443, "proto": 6, "bytes": 60}]},
+  {"srcNodeId": "nLap00003CNTRL", "dstNodeId": "2001:db8:1:2::9", "trafficType": "subnet", "totalTxBytes": 50, "totalRxBytes": 0, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 50}], "txPorts": [{"port": 443, "proto": 6, "bytes": 50}]},
+  {"srcNodeId": "nLap00003CNTRL", "dstNodeId": "127.3.3.40", "trafficType": "physical", "totalTxBytes": 40, "totalRxBytes": 0, "totalTxPkts": 1, "totalRxPkts": 1, "flowCount": 1, "protocol": 6, "directional": true, "ports": [{"port": 443, "proto": 6, "bytes": 40}], "txPorts": [{"port": 443, "proto": 6, "bytes": 40}]}
+ ],
+ "expected": {
+  "nodes": [
+  {"id": "10.0.0.5", "txBytes": 80, "rxBytes": 800, "connections": 2, "ports": [443, 6379]},
+  {"id": "10.0.0.6", "txBytes": 0, "rxBytes": 400, "connections": 1, "ports": [443]},
+  {"id": "100.100.0.21", "txBytes": 0, "rxBytes": 140, "connections": 1, "ports": [443]},
+  {"id": "127.3.3.40", "txBytes": 0, "rxBytes": 40, "connections": 1, "ports": [443]},
+  {"id": "2001:db8:1:2::1", "txBytes": 0, "rxBytes": 60, "connections": 1, "ports": [443]},
+  {"id": "2001:db8:1:2::9", "txBytes": 0, "rxBytes": 50, "connections": 1, "ports": [443]},
+  {"id": "internet", "txBytes": 0, "rxBytes": 110, "connections": 1, "ports": [444]},
+  {"id": "nGone0001CNTRL", "txBytes": 100, "rxBytes": 0, "connections": 1, "ports": []},
+  {"id": "nGone0002CNTRL", "txBytes": 90, "rxBytes": 0, "connections": 1, "ports": []},
+  {"id": "nLap00001CNTRL", "txBytes": 1160, "rxBytes": 0, "connections": 4, "ports": []},
+  {"id": "nLap00002CNTRL", "txBytes": 290, "rxBytes": 700, "connections": 3, "ports": [23]},
+  {"id": "nLap00003CNTRL", "txBytes": 600, "rxBytes": 20, "connections": 4, "ports": [444]},
+  {"id": "nNoAddr01CNTRL", "txBytes": 80, "rxBytes": 0, "connections": 1, "ports": []},
+  {"id": "nSolo0001CNTRL", "txBytes": 600, "rxBytes": 100, "connections": 1, "ports": []},
+  {"id": "nWeb00001CNTRL", "txBytes": 2600, "rxBytes": 1540, "connections": 7, "ports": [80, 443, 444, 6380]},
+  {"id": "nWeb00002CNTRL", "txBytes": 980, "rxBytes": 1710, "connections": 5, "ports": [443, 444, 5432, 9000, 9001]},
+  {"id": "record:nas", "txBytes": 0, "rxBytes": 130, "connections": 1, "ports": [443]},
+  {"id": "record:printer", "txBytes": 0, "rxBytes": 120, "connections": 1, "ports": [443]},
+  {"id": "svc:api", "txBytes": 20, "rxBytes": 450, "connections": 1, "ports": [443]},
+  {"id": "svc:wiki", "txBytes": 0, "rxBytes": 150, "connections": 1, "ports": [443]}
+ ],
+  "groups": [
+  {"id": "group:subnet:10.0.0.0/24", "label": "10.0.0.0/24", "memberCount": 2, "totalBytes": 1280, "connections": 3},
+  {"id": "group:subnet:100.100.0.0/24", "label": "100.100.0.0/24", "memberCount": 2, "totalBytes": 290, "connections": 2},
+  {"id": "group:subnet:100.64.1.0/24", "label": "100.64.1.0/24", "memberCount": 2, "totalBytes": 1610, "connections": 7},
+  {"id": "group:subnet:192.0.2.0/24", "label": "192.0.2.0/24", "memberCount": 2, "totalBytes": 250, "connections": 2},
+  {"id": "group:subnet:2001:db8:1:2::/64", "label": "2001:db8:1:2::/64", "memberCount": 2, "totalBytes": 110, "connections": 2},
+  {"id": "group:subnet:unknown", "label": "unknown", "memberCount": 4, "totalBytes": 380, "connections": 4},
+  {"id": "group:tag:web", "label": "tag:web", "memberCount": 3, "totalBytes": 7300, "connections": 13},
+  {"id": "group:user:alice@example.com", "label": "alice@example.com", "memberCount": 2, "totalBytes": 1860, "connections": 5}
+ ],
+  "edges": [
+  {"id": "127.3.3.40<->group:subnet:100.64.1.0/24|physical", "totalBytes": 40},
+  {"id": "group:subnet:10.0.0.0/24<->group:tag:web|subnet", "totalBytes": 950},
+  {"id": "group:subnet:10.0.0.0/24<->group:tag:web|virtual", "totalBytes": 330},
+  {"id": "group:subnet:100.100.0.0/24<->group:subnet:100.64.1.0/24|virtual", "totalBytes": 290},
+  {"id": "group:subnet:100.64.1.0/24<->group:subnet:2001:db8:1:2::/64|subnet", "totalBytes": 110},
+  {"id": "group:subnet:100.64.1.0/24<->group:tag:web|virtual", "totalBytes": 1170},
+  {"id": "group:subnet:192.0.2.0/24<->group:user:alice@example.com|subnet", "totalBytes": 250},
+  {"id": "group:subnet:unknown<->group:tag:web|virtual", "totalBytes": 270},
+  {"id": "group:subnet:unknown<->group:user:alice@example.com|exit", "totalBytes": 110},
+  {"id": "group:tag:web<->group:user:alice@example.com|virtual", "totalBytes": 1500}
+ ],
+  "tailscaleNodes": 13
+ },
+ "endpoints": {
+  "svc:api": [
+  "100.100.0.10",
+  "fd7a:115c:a1e0::10"
+ ],
+  "svc:wiki": [
+  "100.100.0.20"
+ ],
+  "record:nas": [
+  "192.0.2.1"
+ ],
+  "record:printer": [
+  "192.0.2.2"
+ ]
+ }
+}

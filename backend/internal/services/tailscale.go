@@ -62,6 +62,8 @@ type Device struct {
 	EnabledRoutes             []string `json:"enabledRoutes"`
 	AdvertisedRoutes          []string `json:"advertisedRoutes"`
 	Tags                      []string `json:"tags"`
+	// IsExternal marks a device shared in from another tailnet.
+	IsExternal bool `json:"isExternal"`
 }
 
 type DevicesResponse struct {
@@ -247,6 +249,9 @@ func (ts *TailscaleService) doRequest(ctx context.Context, endpoint string) ([]b
 }
 
 func (ts *TailscaleService) isRetryableError(err error) bool {
+	if errors.Is(err, errTailnetUnavailable) {
+		return false
+	}
 	return utils.IsRetryable(err)
 }
 
@@ -312,6 +317,7 @@ func (ts *TailscaleService) GetDevicesWithContext(parent context.Context) (*Devi
 				EnabledRoutes:             device.EnabledRoutes,
 				AdvertisedRoutes:          device.AdvertisedRoutes,
 				Tags:                      device.Tags,
+				IsExternal:                device.IsExternal,
 			})
 		}
 
@@ -376,10 +382,20 @@ func (ts *TailscaleService) GetUsers() ([]byte, error) {
 // GetUsersWithContext allows HTTP handlers to cancel an in-flight request
 // when the client disconnects or the server is shutting down.
 func (ts *TailscaleService) GetUsersWithContext(parent context.Context) ([]byte, error) {
+	return ts.getUsers(parent, "")
+}
+
+// GetAllUsersWithContext lists shared users as well as members. Without a
+// type the API returns members only.
+func (ts *TailscaleService) GetAllUsersWithContext(parent context.Context) ([]byte, error) {
+	return ts.getUsers(parent, "?type=all")
+}
+
+func (ts *TailscaleService) getUsers(parent context.Context, query string) ([]byte, error) {
 	if parent == nil {
 		parent = context.Background()
 	}
-	endpoint := fmt.Sprintf("/tailnet/%s/users", url.PathEscape(ts.tailnet))
+	endpoint := fmt.Sprintf("/tailnet/%s/users%s", url.PathEscape(ts.tailnet), query)
 
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()

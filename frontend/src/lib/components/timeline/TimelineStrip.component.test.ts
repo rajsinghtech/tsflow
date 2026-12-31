@@ -23,6 +23,7 @@ vi.mock('#lib/stores/traffic-detail', () => ({
 }));
 vi.mock('#lib/stores/time-range-history', () => ({ commitIntent: () => {} }));
 
+import { dataSourceStore } from '#lib/stores/data-source-store';
 import TimelineStrip from './TimelineStrip.svelte';
 
 describe('TimelineStrip', () => {
@@ -43,5 +44,30 @@ describe('TimelineStrip', () => {
 		const scope = document.querySelector('[data-testid="timebar-scope"]');
 		expect(scope?.textContent).toContain('All traffic');
 		expect(scope?.getAttribute('title')).toContain("Traffic Type filter doesn't change this chart");
+	});
+
+	it('names the span a backlog has not filled', async () => {
+		(dataSourceStore as unknown as ReturnType<typeof writable<Record<string, unknown>>>).update((s) => ({
+			...s,
+			pollerStatus: { unfilled: { start: '2026-10-04T14:00:00Z', end: '2026-10-04T16:00:00Z' } }
+		}));
+		target = document.createElement('div');
+		document.body.appendChild(target);
+		component = mount(TimelineStrip, { target, props: { zone: 'utc' } });
+		await tick();
+		expect(document.querySelector('[data-testid="backlog-detail"]')?.textContent).toContain('Backlog replaying');
+	});
+
+	it('says when the window has only hourly data', async () => {
+		(dataSourceStore as unknown as ReturnType<typeof writable<Record<string, unknown>>>).update((s) => ({
+			...s,
+			pollerStatus: null,
+			dataRange: { earliest: '2026-10-04T12:00:00Z', latest: '2026-10-04T20:00:00Z', hourlyUntil: '2026-10-04T18:00:00Z' }
+		}));
+		target = document.createElement('div');
+		document.body.appendChild(target);
+		component = mount(TimelineStrip, { target, props: { zone: 'utc' } });
+		await tick();
+		expect(document.querySelector('[data-testid="hourly-only-detail"]')?.textContent).toContain('Only hourly totals are kept before');
 	});
 });

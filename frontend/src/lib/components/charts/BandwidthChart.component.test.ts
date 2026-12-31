@@ -48,4 +48,16 @@ describe('BandwidthChart node view', () => {
 		expect(types).toEqual(['virtual', 'subnet']);
 		expect(target.textContent).not.toContain('node all types');
 	});
+
+	it('counts whole hours when only hourly data exists', async () => {
+		const only = { until: '2026-10-27T00:00:00Z', requestedStart: '', requestedEnd: '', start: '2026-10-25T21:00:00Z', end: '2026-10-26T00:00:00Z', note: '' };
+		getBandwidth.mockResolvedValueOnce({
+			buckets: [{ time: '2026-10-25T21:00:00Z', txBytes: 5000, rxBytes: 0, seconds: 3600 }],
+			metadata: { bucketSeconds: 3600, hourlyOnly: only }
+		} as never);
+		target = document.createElement('div');
+		document.body.appendChild(target);
+		component = mount(BandwidthChart, { target, props: {} });
+		await vi.waitFor(() => expect(target.textContent).toContain('TX: 5 KB'));
+	});
 });

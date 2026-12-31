@@ -21,6 +21,7 @@
 		uiStore
 	} from '#lib/stores';
 	import { formatBytes } from '#lib/utils';
+	import { deviceLink } from '#lib/utils/investigation-url';
 
 	let searchText = $state(get(rankSearch));
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -37,12 +38,12 @@
 	}
 
 	// Open a ranked device on the traffic graph over the same window: select
-	// it and search for it so the graph highlights and centers it. The window
-	// is shared state and the Traffic page writes it back into its URL.
+	// it and search for it so the graph highlights and centers it.
 	function openInTraffic(hostname: string, nodeId: string) {
-		filterStore.setSearch(trafficSearchFor(hostname, nodeId));
+		const search = trafficSearchFor(hostname, nodeId);
+		filterStore.setSearch(search);
 		uiStore.selectNode(nodeId);
-		void goto('/');
+		void goto(deviceLink(window.location.search, nodeId, search));
 	}
 
 	onDestroy(() => {

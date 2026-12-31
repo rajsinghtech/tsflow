@@ -44,9 +44,12 @@ const (
 // Grant is one capability or group rule. Tailnets is optional.
 // An omitted list or "*" allows every configured tailnet id.
 // An explicit empty list allows none from this rule.
+// Plane limits a grant map entry to requests whose plane header has that
+// value. Empty means requests that carry no plane.
 type Grant struct {
 	All      bool
 	Tailnets []string
+	Plane    string
 }
 
 // Access is the parsed access-control configuration.
@@ -65,6 +68,11 @@ type Access struct {
 	GroupGrantsRaw   string
 	GroupGrantsFile  string
 	GroupGrants      map[string]Grant
+	PlaneHeader      string
+	// ExtGrantsRaw is TSFLOW_ACCESS_EXTENDED_GRANTS. ExtGrants
+	// turns on login, tag and default grant keys and plane-scoped grants.
+	ExtGrantsRaw     string
+	ExtGrants        bool
 	TailscaledSocket string
 	LocalWhoIs       string
 	Autoscope        string
@@ -83,6 +91,8 @@ func (c *Config) loadAccess() Access {
 		GroupsHeader:     strings.TrimSpace(os.Getenv("TSFLOW_ACCESS_GROUPS_HEADER")),
 		GroupGrantsRaw:   strings.TrimSpace(os.Getenv("TSFLOW_ACCESS_GROUP_GRANTS")),
 		GroupGrantsFile:  strings.TrimSpace(os.Getenv("TSFLOW_ACCESS_GROUP_GRANTS_FILE")),
+		PlaneHeader:      strings.TrimSpace(os.Getenv("TSFLOW_ACCESS_PLANE_HEADER")),
+		ExtGrantsRaw:     strings.TrimSpace(os.Getenv("TSFLOW_ACCESS_EXTENDED_GRANTS")),
 		TailscaledSocket: strings.TrimSpace(os.Getenv("TSFLOW_ACCESS_TAILSCALED_SOCKET")),
 		LocalWhoIs:       strings.TrimSpace(os.Getenv("TSFLOW_ACCESS_LOCAL_WHOIS")),
 		Autoscope:        strings.TrimSpace(os.Getenv("TSFLOW_ACCESS_AUTOSCOPE")),
@@ -108,6 +118,11 @@ func (c *Config) prepareAccess() error {
 		return err
 	}
 	access.Grants = grants
+	extended, err := parseExtendedGrants(access.ExtGrantsRaw)
+	if err != nil {
+		return err
+	}
+	access.ExtGrants = extended
 
 	if !accessRequested(access) {
 		c.Access = Access{
@@ -150,6 +165,9 @@ func (c *Config) prepareAccess() error {
 	if err := validateAccessMode(access, c.TsnetServe); err != nil {
 		return err
 	}
+	if err := validateGrantMapUse(access); err != nil {
+		return err
+	}
 	if mode == AccessModeHeader {
 		prefixes, err := parseTrustedPrefixes(access.TrustedProxies)
 		if err != nil {
@@ -166,7 +184,7 @@ func accessRequested(a Access) bool {
 	if a.Capability != "" || a.Mode != "" || a.GroupsHeader != "" {
 		return true
 	}
-	if a.GroupGrantsRaw != "" || a.GroupGrantsFile != "" || a.TrustedProxies != "" {
+	if a.GroupGrantsRaw != "" || a.GroupGrantsFile != "" || a.TrustedProxies != "" || a.PlaneHeader != "" || a.ExtGrants {
 		return true
 	}
 	if a.Autoscope != "" && !strings.EqualFold(a.Autoscope, AccessAutoscopeOff) && a.Autoscope != "false" && a.Autoscope != "0" {
@@ -353,7 +371,7 @@ func ParseGrantMap(raw []byte) (map[string]Grant, error) {
 		if key == "" {
 			return nil, errors.New("group name is empty")
 		}
-		grant, err := ParseGrant(body[name])
+		grant, err := parseGrant(body[name], true)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
@@ -365,6 +383,11 @@ func ParseGrantMap(raw []byte) (map[string]Grant, error) {
 // ParseGrant reads one grant object. Unknown fields are rejected.
 // A null or empty object allows every tailnet. "*" in the list does too.
 func ParseGrant(raw json.RawMessage) (Grant, error) {
+	return parseGrant(raw, false)
+}
+
+// parseGrant reads one grant. Only grant map entries accept a plane.
+func parseGrant(raw json.RawMessage, allowPlane bool) (Grant, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return Grant{All: true}, nil
@@ -374,18 +397,43 @@ func ParseGrant(raw json.RawMessage) (Grant, error) {
 	var body struct {
 		Tailnets *[]string `json:"tailnets"`
 	}
-	if err := dec.Decode(&body); err != nil {
+	var mapped struct {
+		Tailnets *[]string `json:"tailnets"`
+		Plane    *string   `json:"plane"`
+	}
+	var target any = &body
+	if allowPlane {
+		target = &mapped
+	}
+	if err := dec.Decode(target); err != nil {
 		return Grant{}, fmt.Errorf("invalid access grant: %w", err)
 	}
 	if dec.More() {
 		return Grant{}, errors.New("invalid access grant")
 	}
-	if body.Tailnets == nil {
+	if !allowPlane {
+		return grantFor(body.Tailnets)
+	}
+	grant, err := grantFor(mapped.Tailnets)
+	if err != nil {
+		return Grant{}, err
+	}
+	if mapped.Plane != nil {
+		grant.Plane = strings.TrimSpace(*mapped.Plane)
+		if grant.Plane == "" {
+			return Grant{}, errors.New("invalid access grant: plane must be non-empty")
+		}
+	}
+	return grant, nil
+}
+
+func grantFor(tailnets *[]string) (Grant, error) {
+	if tailnets == nil {
 		return Grant{All: true}, nil
 	}
-	ids := make([]string, 0, len(*body.Tailnets))
-	seen := make(map[string]struct{}, len(*body.Tailnets))
-	for _, id := range *body.Tailnets {
+	ids := make([]string, 0, len(*tailnets))
+	seen := make(map[string]struct{}, len(*tailnets))
+	for _, id := range *tailnets {
 		id = strings.TrimSpace(id)
 		if id == "" {
 			return Grant{}, errors.New("invalid access grant: tailnets entries must be non-empty")

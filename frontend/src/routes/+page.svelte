@@ -1,10 +1,12 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
+	import { focusesSearch } from '#lib/utils/search-keys';
 	import { get } from 'svelte/store';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Loader2, AlertCircle, RefreshCw, X, Keyboard, ChevronUp } from 'lucide-svelte';
 	import NetworkGraph from '#lib/components/graph/NetworkGraph.svelte';
+	import GraphDetailGate from '#lib/components/graph/GraphDetailGate.svelte';
 	import FilterPanel from '#lib/components/filters/FilterPanel.svelte';
 	import LogViewer from '#lib/components/logs/LogViewer.svelte';
 	import PortDetails from '#lib/components/logs/PortDetails.svelte';
@@ -15,9 +17,13 @@
 	import EmptyRange from '#lib/components/timeline/EmptyRange.svelte';
 	import { loadNetworkData, retryLoadNetworkData, retryCount, retryingIn, startAutoRefresh, stopAutoRefresh, filteredNodes, filteredEdges, networkLogs } from '#lib/stores/network-store';
 	import { uiStore } from '#lib/stores/ui-store';
+	import { followNavigation, restoreInvestigation, startInvestigationSync } from '#lib/stores/investigation-sync';
 	import { dataSourceStore } from '#lib/stores/data-source-store';
 	import { viewerReady, viewerStore, whenViewerReady } from '#lib/stores/viewer-store';
-	import { landingTarget, readLastTab, rememberTab } from '#lib/analytics/landing';
+	import { landingTarget, readLastTab, rememberTab, resolveLanding } from '#lib/analytics/landing';
+	import { viewerOwnsDevices } from '#lib/stores/landing-store';
+	import { flowsDisabled } from '#lib/stores/flows-off';
+	import FlowsOff from '#lib/components/timeline/FlowsOff.svelte';
 	import {
 		COMPACT_QUERY,
 		detailsSheet,
@@ -28,21 +34,44 @@
 
 	let isBootstrapping = $state(true);
 
-	$effect(() => {
-		if (!$viewerReady) return;
-		const target = landingTarget({
-			login: $viewerStore?.login,
+	function landingInput() {
+		return {
+			login: get(viewerStore)?.login,
 			pathname: page.url.pathname,
 			search: page.url.search,
 			stored: readLastTab()
+		};
+	}
+
+	$effect(() => {
+		if (!$viewerReady) return;
+		const input = { ...landingInput(), login: $viewerStore?.login };
+		if (!landingTarget(input)) return;
+		let stale = false;
+		void resolveLanding(input, viewerOwnsDevices).then((target) => {
+			if (stale || !target || target === page.url.pathname) return;
+			rememberTab(target);
+			void goto(target);
 		});
-		if (!target || target === page.url.pathname) return;
-		rememberTab(target);
-		void goto(target);
+		return () => {
+			stale = true;
+		};
+	});
+
+	restoreInvestigation(window.location.search);
+
+	// page.url moves only on real navigations, not on the shallow writes above.
+	let followed = page.url.href;
+	$effect(() => {
+		const href = page.url.href;
+		if (href === followed) return;
+		followed = href;
+		if (window.location.pathname === '/') untrack(() => followNavigation(window.location.search));
 	});
 
 	onMount(() => {
 		let cancelled = false;
+		let stopSync: (() => void) | null = null;
 
 		async function bootstrap() {
 			isBootstrapping = true;
@@ -53,12 +82,8 @@
 			]);
 			if (cancelled) return;
 			// A signed-in viewer landing on / is sent to Me. Do not load the graph first.
-			const redirect = landingTarget({
-				login: get(viewerStore)?.login,
-				pathname: page.url.pathname,
-				search: page.url.search,
-				stored: readLastTab()
-			});
+			const redirect = await resolveLanding(landingInput(), viewerOwnsDevices);
+			if (cancelled) return;
 			if (redirect && redirect !== page.url.pathname) return;
 
 			startAutoRefresh();
@@ -66,6 +91,7 @@
 			await loadNetworkData();
 			if (!cancelled) {
 				isBootstrapping = false;
+				stopSync = startInvestigationSync();
 			}
 		}
 
@@ -73,6 +99,7 @@
 
 		return () => {
 			cancelled = true;
+			stopSync?.();
 			isBootstrapping = false;
 			stopAutoRefresh();
 		};
@@ -177,9 +204,20 @@
 	// Keyboard shortcuts
 	let showShortcuts = $state(false);
 
+	async function focusSearch() {
+		if (compact ? !$uiStore.mobileDrawerOpen : !$uiStore.showFilterPanel) {
+			uiStore.toggleFilters();
+			await tick();
+		}
+		// The desktop sidebar stays in the page, hidden, behind the mobile drawer.
+		const input = [...document.querySelectorAll<HTMLInputElement>('#search-input')].find((el) => el.offsetParent !== null);
+		input?.focus();
+		input?.select();
+	}
+
 	function handleKeydown(e: KeyboardEvent) {
 		// Ignore when typing in inputs
-		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
 
 		if (e.key === 'Escape') {
 			if (showShortcuts) {
@@ -191,6 +229,9 @@
 			} else {
 				uiStore.clearSelection();
 			}
+		} else if (focusesSearch(e) && !$flowsDisabled) {
+			e.preventDefault();
+			void focusSearch();
 		} else if (e.key === '?' && !e.metaKey && !e.ctrlKey) {
 			showShortcuts = !showShortcuts;
 		} else if (e.key === 'f' && !e.metaKey && !e.ctrlKey) {
@@ -206,7 +247,8 @@
 		{ key: 't ←/→', desc: 'Shift the time range' },
 		{ key: 't − / t z', desc: 'Zoom the range out' },
 		{ key: 't +', desc: 'Zoom the range in' },
-		{ key: 't c', desc: 'Copy a link to this range' },
+		{ key: 't c', desc: 'Copy a link to this view' },
+		{ key: '/', desc: 'Search' },
 		{ key: 'F', desc: 'Toggle filters' },
 		{ key: 'L', desc: 'Toggle log viewer' },
 		{ key: 'Esc', desc: 'Clear selection' },
@@ -245,7 +287,7 @@
 	<!-- Main Content Area -->
 	<div class="relative flex flex-1 overflow-hidden">
 		<!-- Desktop Filter Sidebar (lg+) -->
-		{#if $uiStore.showFilterPanel}
+		{#if $uiStore.showFilterPanel && !$flowsDisabled}
 			<aside class="hidden w-64 shrink-0 overflow-y-auto border-r border-border bg-card lg:block">
 				<FilterPanel />
 			</aside>
@@ -275,7 +317,9 @@
 		<!-- Graph Area -->
 		<main id="main-content" class="relative flex flex-1 flex-col overflow-hidden" bind:this={mainEl}>
 			<!-- Loading State -->
-			{#if isBootstrapping || ($uiStore.isLoading && $filteredNodes.length === 0)}
+			{#if $flowsDisabled}
+				<FlowsOff />
+			{:else if isBootstrapping || ($uiStore.isLoading && $filteredNodes.length === 0)}
 				<div class="flex flex-1 flex-col items-center justify-center gap-4">
 					<Loader2 class="h-8 w-8 animate-spin text-primary" />
 					<p class="text-muted-foreground">Loading network data...</p>
@@ -332,7 +376,9 @@
 				</div>
 			{/if}
 
-			{#if compact}
+			{#if $flowsDisabled}
+				<!-- No flows, so no details panel. -->
+			{:else if compact}
 				{#if !isBootstrapping}
 					{#if $detailsSheet}
 						<section
@@ -364,10 +410,9 @@
 							<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
 								<DeviceTimeline />
 								<BandwidthChart />
-								<PortDetails />
-								<EdgePolicyInfo />
+								<GraphDetailGate><PortDetails /><EdgePolicyInfo /></GraphDetailGate>
 								<div class="border-t border-border" style="height: {Math.max(240, shownSheetHeight - 44)}px">
-									<LogViewer />
+									<GraphDetailGate notice><LogViewer /></GraphDetailGate>
 								</div>
 							</div>
 						</section>
@@ -395,8 +440,7 @@
 			<!-- Bottom Panel: Bandwidth Chart + Port Details + Log Viewer -->
 			{#if $uiStore.showLogViewer && !isBootstrapping}
 				<BandwidthChart />
-				<PortDetails />
-				<EdgePolicyInfo />
+				<GraphDetailGate><PortDetails /><EdgePolicyInfo /></GraphDetailGate>
 
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<!-- Resize Handle - taller touch target on mobile -->
@@ -408,7 +452,7 @@
 					<div class="h-0.5 w-8 rounded-full bg-muted-foreground/50 sm:hidden"></div>
 				</div>
 				<div class="shrink-0 overflow-hidden border-t border-border bg-card" style="height: {logViewerHeight}px">
-					<LogViewer />
+					<GraphDetailGate notice><LogViewer /></GraphDetailGate>
 				</div>
 			{/if}
 			</div>

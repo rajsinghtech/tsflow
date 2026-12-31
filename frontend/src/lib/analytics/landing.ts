@@ -24,6 +24,19 @@ export function landingTarget(input: {
 	return '/me';
 }
 
+// resolveLanding applies landingTarget, then checks the default choice. With
+// no remembered tab, a viewer who owns no devices stays on Traffic instead of
+// opening an empty Me page. ownsDevices returns null when it can't tell, and
+// that keeps Me.
+export async function resolveLanding(
+	input: Parameters<typeof landingTarget>[0],
+	ownsDevices: () => Promise<boolean | null>
+): Promise<string | null> {
+	const target = landingTarget(input);
+	if (target !== '/me' || input.stored?.trim() === '/me') return target;
+	return (await ownsDevices()) === false ? null : target;
+}
+
 // meAccess is what the Me page should do. Before whoami answers it waits.
 // Without a login there is no Me tab, so the page sends the viewer to Traffic.
 export function meAccess(ready: boolean, login: string | null | undefined): 'wait' | 'redirect' | 'show' {

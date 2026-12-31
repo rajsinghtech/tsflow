@@ -54,6 +54,9 @@ func (s *Service) listTailnets(v Viewer, _ listTailnetsIn) (listTailnetsOut, err
 }
 
 func (s *Service) searchDevices(ctx context.Context, v Viewer, in searchDevicesIn) (searchDevicesOut, error) {
+	if in.AllTailnets {
+		return s.searchAllTailnets(ctx, v, in)
+	}
 	binding, err := s.bind(v, in.Tailnet)
 	if err != nil {
 		return searchDevicesOut{}, err
@@ -126,10 +129,14 @@ func (s *Service) topTalkers(ctx context.Context, v Viewer, in rankedIn) (talker
 	if err != nil {
 		return talkersOut{}, err
 	}
-	rows, truncated, err := s.scanTalkers(ctx, binding.ID, start, end, types, sortKey)
+	only, err := s.parseFlowFilter(ctx, filter, binding, in.Port, in.Tag, in.User, types)
+	if err != nil {
+		return talkersOut{}, err
+	}
+	rows, truncated, err := s.filteredTalkers(ctx, only, filter, binding, start, end, types, sortKey)
 	if err != nil {
 		log.Printf("ERROR mcp top_talkers: %v", err)
-		return talkersOut{}, queryError("top talkers", err)
+		return talkersOut{}, filterQueryError("top talkers", err)
 	}
 	merged := map[string]*talkerOut{}
 	var order []string
@@ -170,7 +177,8 @@ func (s *Service) topTalkers(ctx context.Context, v Viewer, in rankedIn) (talker
 	return talkersOut{
 		Tailnet: binding.ID, Start: start, End: end, TrafficTypes: types, Sort: sortKey,
 		Limit: limit, Offset: offset, Count: len(paged), HasMore: more || truncated, Truncated: truncated,
-		Scope: scopeName, Talkers: paged,
+		Scope: scopeName, Talkers: paged, Port: only.port,
+		Warning: s.portNote(ctx, only, filter, binding, nil, start, end, types),
 	}, nil
 }
 
@@ -183,10 +191,14 @@ func (s *Service) topPairs(ctx context.Context, v Viewer, in rankedIn) (pairsOut
 	if err != nil {
 		return pairsOut{}, err
 	}
-	rows, truncated, err := s.scanPairs(ctx, binding.ID, start, end, types, sortKey)
+	only, err := s.parseFlowFilter(ctx, filter, binding, in.Port, in.Tag, in.User, types)
+	if err != nil {
+		return pairsOut{}, err
+	}
+	rows, truncated, err := s.filteredPairs(ctx, only, filter, binding, start, end, types, sortKey)
 	if err != nil {
 		log.Printf("ERROR mcp top_pairs: %v", err)
-		return pairsOut{}, queryError("top pairs", err)
+		return pairsOut{}, filterQueryError("top pairs", err)
 	}
 	type key struct{ src, dst string }
 	merged := map[key]*pairOut{}
@@ -223,7 +235,8 @@ func (s *Service) topPairs(ctx context.Context, v Viewer, in rankedIn) (pairsOut
 	return pairsOut{
 		Tailnet: binding.ID, Start: start, End: end, TrafficTypes: types, Sort: sortKey,
 		Limit: limit, Offset: offset, Count: len(paged), HasMore: more || truncated, Truncated: truncated,
-		Scope: scopeName, Pairs: paged,
+		Scope: scopeName, Pairs: paged, Port: only.port,
+		Warning: s.portNote(ctx, only, filter, binding, nil, start, end, types),
 	}, nil
 }
 
@@ -256,11 +269,15 @@ func (s *Service) flowsBetween(ctx context.Context, v Viewer, in flowsBetweenIn)
 		log.Printf("ERROR mcp flows_between devices: %v", err)
 		return flowsOut{}, fmt.Errorf("failed to list devices")
 	}
-	aIDs, err := s.endpointIDs(filter, binding, devices, in.A)
+	only, err := s.parseFlowFilter(ctx, filter, binding, in.Port, in.Tag, in.User, types)
 	if err != nil {
 		return flowsOut{}, err
 	}
-	bIDs, err := s.endpointIDs(filter, binding, devices, in.B)
+	aIDs, aCount, err := s.endpointIDs(ctx, filter, binding, devices, in.A)
+	if err != nil {
+		return flowsOut{}, err
+	}
+	bIDs, bCount, err := s.endpointIDs(ctx, filter, binding, devices, in.B)
 	if err != nil {
 		return flowsOut{}, err
 	}
@@ -274,17 +291,20 @@ func (s *Service) flowsBetween(ctx context.Context, v Viewer, in flowsBetweenIn)
 			log.Printf("ERROR mcp flows_between endpoints: %v", err)
 			return flowsOut{}, queryError("flows", err)
 		}
-		if aIDs, err = addStoredInPrefix(aIDs, in.A, pairs); err != nil {
+		if aIDs, err = addStoredInPrefix(aIDs, aCount, in.A, pairs); err != nil {
 			return flowsOut{}, err
 		}
-		if bIDs, err = addStoredInPrefix(bIDs, in.B, pairs); err != nil {
+		if bIDs, err = addStoredInPrefix(bIDs, bCount, in.B, pairs); err != nil {
 			return flowsOut{}, err
 		}
 	}
-	rows, err := s.h.Store().FlowsBetween(queryCtx, binding.ID, aIDs, bIDs, start, end, types)
+	rows, err := s.filteredFlows(queryCtx, only, binding.ID, aIDs, bIDs, start, end, types)
+	if errors.Is(err, errNoExitPorts) {
+		return flowsOut{}, err
+	}
 	if err != nil {
 		log.Printf("ERROR mcp flows_between: %v", err)
-		return flowsOut{}, queryError("flows", err)
+		return flowsOut{}, filterQueryError("flows", err)
 	}
 	flows := make([]flowOut, 0, len(rows))
 	for _, row := range rows {
@@ -293,10 +313,16 @@ func (s *Service) flowsBetween(ctx context.Context, v Viewer, in flowsBetweenIn)
 		if !srcOK || !dstOK {
 			continue
 		}
+		protocols := parseProtocols(row.ProtocolBytes)
+		ports, portsTruncated := parsePorts(row.Ports)
+		if !portsTruncated && row.TrafficType != "physical" {
+			portsTruncated = portsDroppedAtIngest(protocols, ports)
+		}
 		flows = append(flows, flowOut{
 			SrcNodeID: srcID, SrcName: srcName, DstNodeID: dstID, DstName: dstName,
 			TrafficType: row.TrafficType, TxBytes: row.TxBytes, RxBytes: row.RxBytes, FlowCount: row.FlowCount,
-			Protocols: parseProtocols(row.ProtocolBytes), Ports: parsePorts(row.Ports),
+			Protocols: protocols, Ports: ports,
+			PortsTruncated: portsTruncated,
 		})
 	}
 	sort.Slice(flows, func(i, j int) bool {
@@ -312,7 +338,7 @@ func (s *Service) flowsBetween(ctx context.Context, v Viewer, in flowsBetweenIn)
 	paged, more := page(flows, 0, limit)
 	return flowsOut{
 		Tailnet: binding.ID, Start: start, End: end, TrafficTypes: types,
-		Count: len(paged), HasMore: more, Scope: scopeName, Flows: paged,
+		Count: len(paged), HasMore: more, Scope: scopeName, Flows: paged, Port: only.port,
 	}, nil
 }
 
@@ -345,18 +371,25 @@ func (s *Service) devicePeers(ctx context.Context, v Viewer, in deviceIn) (peers
 		log.Printf("ERROR mcp device_peers devices: %v", err)
 		return peersOut{}, fmt.Errorf("failed to list devices")
 	}
-	device, err := findDevice(devices, filter, in.Device)
+	device, err := s.resolveEndpoint(ctx, filter, binding, devices, in.Device)
 	if err != nil {
 		return peersOut{}, err
 	}
-	ids := equivalentIDs(binding.Poller, device.ID, device.Addresses)
+	ids := device.ids
+	if device.known {
+		ids = equivalentIDs(binding.Poller, device.id, device.device.Addresses)
+	}
 	queryCtx, cancel := context.WithTimeout(ctx, handlers.DefaultQueryTimeout)
 	defer cancel()
 	const peerScan = 500
-	rows, err := s.h.Store().ListDevicePeers(queryCtx, binding.ID, ids, start, end, types, peerScan)
+	only, err := s.parseFlowFilter(ctx, filter, binding, in.Port, in.Tag, in.User, types)
+	if err != nil {
+		return peersOut{}, err
+	}
+	rows, err := s.filteredPeers(queryCtx, only, binding.ID, ids, start, end, types, peerScan)
 	if err != nil {
 		log.Printf("ERROR mcp device_peers: %v", err)
-		return peersOut{}, queryError("device peers", err)
+		return peersOut{}, filterQueryError("device peers", err)
 	}
 	peers := make([]peerOut, 0, len(rows))
 	for _, row := range rows {
@@ -371,10 +404,11 @@ func (s *Service) devicePeers(ctx context.Context, v Viewer, in deviceIn) (peers
 	}
 	paged, more := page(peers, offset, limit)
 	return peersOut{
-		Tailnet: binding.ID, NodeID: device.ID, Name: displayName(device),
+		Tailnet: binding.ID, NodeID: device.id, Name: device.name,
 		Start: start, End: end, TrafficTypes: types,
 		Limit: limit, Offset: offset, Count: len(paged), HasMore: more || len(rows) == peerScan,
-		Truncated: len(rows) == peerScan, Scope: scopeName, Peers: paged,
+		Truncated: len(rows) == peerScan, Scope: scopeName, Peers: paged, Port: only.port,
+		Warning: s.portNote(ctx, only, filter, binding, ids, start, end, types),
 	}, nil
 }
 
@@ -406,41 +440,44 @@ func (s *Service) deviceTimeline(ctx context.Context, v Viewer, in timelineIn) (
 		log.Printf("ERROR mcp device_timeline devices: %v", err)
 		return timelineOut{}, fmt.Errorf("failed to list devices")
 	}
-	device, err := findDevice(devices, filter, in.Device)
+	device, err := s.resolveEndpoint(ctx, filter, binding, devices, in.Device)
 	if err != nil {
 		return timelineOut{}, err
 	}
-	ids := equivalentIDs(binding.Poller, device.ID, nil)
+	ids := device.ids
+	if device.known {
+		ids = equivalentIDs(binding.Poller, device.id, nil)
+	}
+	bucketSeconds := timelineBucketSeconds(start, end)
 	queryCtx, cancel := context.WithTimeout(ctx, handlers.DefaultQueryTimeout)
 	defer cancel()
 	type accum struct {
 		tx, rx int64
 		byType map[string]int64
 	}
-	byBucket := map[int64]*accum{}
 	onlyPhysical := len(types) == 1 && types[0] == "physical"
-	for _, typ := range types {
-		for _, id := range ids {
-			rows, err := s.h.Store().GetNodeBandwidthByTrafficTypes(queryCtx, binding.ID, start, end, id, []string{typ})
-			if err != nil {
-				log.Printf("ERROR mcp device_timeline: %v", err)
-				return timelineOut{}, queryError("device timeline", err)
+	series, bucketSeconds, err := s.timelineSeries(queryCtx, binding.ID, ids, types, start, end, bucketSeconds)
+	if err != nil {
+		log.Printf("ERROR mcp device_timeline: %v", err)
+		return timelineOut{}, queryError("device timeline", err)
+	}
+	byBucket := map[int64]*accum{}
+	for _, part := range series {
+		typ := part.trafficType
+		for _, row := range part.rows {
+			key := row.Time.UTC().Unix()
+			slot := byBucket[key]
+			if slot == nil {
+				slot = &accum{byType: map[string]int64{}}
+				byBucket[key] = slot
 			}
-			for _, row := range rows {
-				key := row.Time.UTC().Unix()
-				slot := byBucket[key]
-				if slot == nil {
-					slot = &accum{byType: map[string]int64{}}
-					byBucket[key] = slot
-				}
-				bytes := row.TxBytes + row.RxBytes
-				slot.byType[typ] += bytes
-				if typ == "physical" && !onlyPhysical {
-					continue
-				}
-				slot.tx += row.TxBytes
-				slot.rx += row.RxBytes
+			bytes := row.TxBytes + row.RxBytes
+			slot.byType[typ] += bytes
+			if typ == "physical" && !onlyPhysical {
+				continue
 			}
+			slot.tx += row.TxBytes
+			slot.rx += row.RxBytes
 		}
 	}
 	keys := make([]int64, 0, len(byBucket))
@@ -465,8 +502,9 @@ func (s *Service) deviceTimeline(ctx context.Context, v Viewer, in timelineIn) (
 		})
 	}
 	return timelineOut{
-		Tailnet: binding.ID, NodeID: device.ID, Name: displayName(device),
+		Tailnet: binding.ID, NodeID: device.id, Name: device.name,
 		Start: start, End: end, TrafficTypes: types, Truncated: truncated, Scope: scopeName, Buckets: buckets,
+		BucketSeconds: bucketSeconds,
 	}, nil
 }
 
@@ -500,61 +538,36 @@ func (s *Service) newConnections(ctx context.Context, v Viewer, in newConnection
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, handlers.AggregationQueryTimeout)
 	defer cancel()
-	windowPairs, err := s.h.Store().DistinctPairs(queryCtx, binding.ID, start, end, types)
+	aliases := storedAliases(binding.Poller)
+	query := database.NewPairQuery{Lookback: lookback, Limit: maxNewPairs, MaxLimit: maxNewPairs, TrafficTypes: types}
+	var rows []database.NewPair
+	truncated := false
+	only, err := s.parseFlowFilter(ctx, filter, binding, 0, in.Tag, in.User, types)
 	if err != nil {
-		log.Printf("ERROR mcp new_connections window: %v", err)
-		return newConnectionsOut{}, queryError("new connections", err)
+		return newConnectionsOut{}, err
 	}
-	if len(windowPairs) > maxNewPairs {
-		return newConnectionsOut{}, fmt.Errorf("window has too many pairs; narrow the time range")
+	if only.byDevice {
+		query.NodeIDs = only.ids
+	} else if filter != nil {
+		query.NodeIDs = scopedIDs(filter, binding.Poller, aliases)
 	}
-	prior, err := s.h.Store().DistinctPairs(queryCtx, binding.ID, start.Add(-lookback), start, types)
-	if err != nil {
-		log.Printf("ERROR mcp new_connections lookback: %v", err)
-		return newConnectionsOut{}, queryError("new connections", err)
+	if (filter == nil && !only.byDevice) || len(query.NodeIDs) > 0 {
+		if rows, truncated, err = s.h.Store().ListNewPairs(queryCtx, binding.ID, start, end, query); err != nil {
+			log.Printf("ERROR mcp new_connections: %v", err)
+			return newConnectionsOut{}, queryError("new connections", err)
+		}
+		if rows, err = s.dropAliasRepeats(queryCtx, binding.ID, aliases, rows, start.Add(-lookback), start, types); err != nil {
+			log.Printf("ERROR mcp new_connections lookback: %v", err)
+			return newConnectionsOut{}, queryError("new connections", err)
+		}
 	}
-	if len(prior) > maxNewPairs {
-		return newConnectionsOut{}, fmt.Errorf("lookback has too many pairs; shorten lookback")
-	}
-	seen := make(map[[2]string]struct{}, len(prior))
-	for _, pair := range prior {
-		seen[[2]string{s.canonical(binding.Poller, pair[0]), s.canonical(binding.Poller, pair[1])}] = struct{}{}
-	}
-	fresh := make([]newPairOut, 0)
-	for _, pair := range windowPairs {
-		srcID, srcName, srcOK := s.present(filter, binding.Poller, pair[0])
-		dstID, dstName, dstOK := s.present(filter, binding.Poller, pair[1])
-		if !srcOK || !dstOK {
-			continue
-		}
-		// A device talking to itself, under one id or two of its ids, is
-		// not a new connection.
-		if srcID == dstID {
-			continue
-		}
-		if _, old := seen[[2]string{srcID, dstID}]; old {
-			continue
-		}
-		fresh = append(fresh, newPairOut{SrcNodeID: srcID, SrcName: srcName, DstNodeID: dstID, DstName: dstName})
-	}
-	sort.Slice(fresh, func(i, j int) bool {
-		if fresh[i].SrcName != fresh[j].SrcName {
-			return fresh[i].SrcName < fresh[j].SrcName
-		}
-		if fresh[i].DstName != fresh[j].DstName {
-			return fresh[i].DstName < fresh[j].DstName
-		}
-		if fresh[i].SrcNodeID != fresh[j].SrcNodeID {
-			return fresh[i].SrcNodeID < fresh[j].SrcNodeID
-		}
-		return fresh[i].DstNodeID < fresh[j].DstNodeID
-	})
+	fresh := s.mergeNewPairs(filter, binding.Poller, rows)
 	paged, more := page(fresh, offset, limit)
 	lookbackStart, dataStart, complete := s.h.LookbackCoverage(queryCtx, binding.ID, start, lookback)
 	return newConnectionsOut{
 		Tailnet: binding.ID, Start: start, End: end, Lookback: lookback.String(),
 		LookbackStart: lookbackStart, DataStart: dataStart, LookbackComplete: complete, TrafficTypes: types,
-		Limit: limit, Offset: offset, Count: len(paged), HasMore: more, Scope: scopeName, Pairs: paged,
+		Limit: limit, Offset: offset, Count: len(paged), HasMore: more || truncated, Truncated: truncated, Scope: scopeName, Pairs: paged,
 	}, nil
 }
 
@@ -618,6 +631,9 @@ func (s *Service) rankArgs(v Viewer, in rankedIn) (handlers.TailnetBinding, time
 	switch in.Sort {
 	case "", database.RankSortBytes:
 	case database.RankSortFlows:
+		if in.Port != 0 {
+			return handlers.TailnetBinding{}, time.Time{}, time.Time{}, nil, "", 0, 0, fmt.Errorf("sort=flows is not available with a port filter, because flows are not counted per port; use sort=bytes")
+		}
 		sortKey = database.RankSortFlows
 	default:
 		return handlers.TailnetBinding{}, time.Time{}, time.Time{}, nil, "", 0, 0, fmt.Errorf("sort must be bytes or flows")
@@ -722,60 +738,46 @@ func (s *Service) present(filter *access.DeviceScope, poller *services.Poller, s
 	return entry.ID, name, true
 }
 
-func (s *Service) canonical(poller *services.Poller, stored string) string {
-	if _, ok := handlers.PseudoEndpointName(stored); ok {
-		return stored
-	}
-	if s != nil && s.h != nil {
-		return s.h.ResolveNodeID(poller, stored)
-	}
-	return stored
-}
-
-func (s *Service) endpointIDs(filter *access.DeviceScope, binding handlers.TailnetBinding, devices []services.Device, raw string) ([]string, error) {
+// endpointIDs returns the stored ids an endpoint argument covers and how
+// many devices or endpoints they stand for. One device has several ids.
+func (s *Service) endpointIDs(ctx context.Context, filter *access.DeviceScope, binding handlers.TailnetBinding, devices []services.Device, raw string) ([]string, int, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return nil, fmt.Errorf("endpoint is required")
+		return nil, 0, fmt.Errorf("endpoint is required")
 	}
 	if strings.Contains(raw, "/") {
 		prefix, err := netip.ParsePrefix(raw)
 		if err != nil {
-			return nil, fmt.Errorf("invalid CIDR %q", raw)
+			return nil, 0, fmt.Errorf("invalid CIDR %q", raw)
 		}
 		var ids []string
+		count := 0
 		for _, device := range devices {
 			if !filter.Matches(device.User, device.Tags) || !deviceInPrefix(device, prefix) {
 				continue
 			}
+			count++
+			if count > maxEndpoints {
+				return nil, 0, fmt.Errorf("CIDR matches more than %d devices; narrow it", maxEndpoints)
+			}
 			ids = append(ids, equivalentIDs(binding.Poller, device.ID, device.Addresses)...)
 		}
-		ids = dedupe(ids)
-		if len(ids) > maxEndpointIDs {
-			return nil, fmt.Errorf("CIDR matches too many devices; narrow it")
-		}
-		return ids, nil
+		return dedupe(ids), count, nil
 	}
-	device, err := findDevice(devices, filter, raw)
-	if err == nil {
-		return dedupe(equivalentIDs(binding.Poller, device.ID, device.Addresses)), nil
+	ep, err := s.resolveEndpoint(ctx, filter, binding, devices, raw)
+	if err != nil {
+		return nil, 0, err
 	}
-	if !errors.Is(err, errDeviceNotFound) {
-		return nil, err
+	if ep.known {
+		return dedupe(equivalentIDs(binding.Poller, ep.id, ep.device.Addresses)), 1, nil
 	}
-	if knownDevice(devices, raw) || filter != nil {
-		return nil, errDeviceNotFound
-	}
-	if binding.Poller != nil {
-		if resolved := binding.Poller.GetDeviceCache().ResolveIP(raw); resolved != raw {
-			return dedupe(equivalentIDs(binding.Poller, resolved, []string{raw})), nil
-		}
-	}
-	return []string{raw}, nil
+	return ep.ids, 1, nil
 }
 
 // addStoredInPrefix adds the stored endpoint ids that are IPs inside raw's
-// prefix. raw that is not a CIDR leaves ids alone.
-func addStoredInPrefix(ids []string, raw string, pairs [][2]string) ([]string, error) {
+// prefix. count is how many devices ids already stand for. raw that is not
+// a CIDR leaves ids alone.
+func addStoredInPrefix(ids []string, count int, raw string, pairs [][2]string) ([]string, error) {
 	raw = strings.TrimSpace(raw)
 	if !strings.Contains(raw, "/") {
 		return ids, nil
@@ -784,16 +786,24 @@ func addStoredInPrefix(ids []string, raw string, pairs [][2]string) ([]string, e
 	if err != nil {
 		return nil, fmt.Errorf("invalid CIDR %q", raw)
 	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		seen[id] = true
+	}
 	for _, pair := range pairs {
 		for _, id := range pair {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
 			if addr, err := netip.ParseAddr(id); err == nil && prefix.Contains(addr.Unmap()) {
+				count++
+				if count > maxEndpoints {
+					return nil, fmt.Errorf("CIDR matches more than %d endpoints; narrow it", maxEndpoints)
+				}
 				ids = append(ids, id)
 			}
 		}
-	}
-	ids = dedupe(ids)
-	if len(ids) > maxEndpointIDs {
-		return nil, fmt.Errorf("CIDR matches too many endpoints; narrow it")
 	}
 	return ids, nil
 }
@@ -986,13 +996,13 @@ func parseProtocols(raw string) []protocolOut {
 	return out
 }
 
-func parsePorts(raw string) []portOut {
+func parsePorts(raw string) ([]portOut, bool) {
 	if raw == "" || raw == "[]" {
-		return nil
+		return nil, false
 	}
 	var ports []portOut
 	if json.Unmarshal([]byte(raw), &ports) != nil || len(ports) == 0 {
-		return nil
+		return nil, false
 	}
 	sort.Slice(ports, func(i, j int) bool {
 		if ports[i].Bytes != ports[j].Bytes {
@@ -1004,9 +1014,9 @@ func parsePorts(raw string) []portOut {
 		return ports[i].Port < ports[j].Port
 	})
 	if len(ports) > maxPorts {
-		ports = ports[:maxPorts]
+		return ports[:maxPorts], true
 	}
-	return ports
+	return ports, false
 }
 
 func dedupe(ids []string) []string {

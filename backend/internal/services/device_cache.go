@@ -39,6 +39,7 @@ type DeviceCacheEntry struct {
 	ConnectedToControl bool
 	Authorized         bool
 	IsTailscale        bool
+	IsExternal         bool
 	// fromAPI is set for devices returned by the Tailscale device list.
 	// Flow-log-only rows are the ones retention is allowed to drop.
 	fromAPI bool
@@ -123,6 +124,7 @@ func (c *DeviceCache) Update(devices []Device) {
 			ConnectedToControl: d.ConnectedToControl,
 			Authorized:         d.Authorized,
 			IsTailscale:        true,
+			IsExternal:         d.IsExternal,
 			fromAPI:            true,
 			apiLegacyID:        strings.TrimSpace(d.LegacyID),
 		}
@@ -590,6 +592,7 @@ func (c *DeviceCache) Devices() []Device {
 			Created:            entry.Created,
 			ClientVersion:      entry.ClientVersion,
 			Tags:               append([]string(nil), entry.Tags...),
+			IsExternal:         entry.IsExternal,
 		})
 	}
 	return withEmptyLists(devices)

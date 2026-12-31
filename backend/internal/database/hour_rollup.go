@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -23,6 +24,9 @@ const (
 type hourPlan struct {
 	minutes [][2]int64
 	hours   [][2]int64
+	// ahead is the part of hours that lies after mark. See
+	// hour_rollup_ahead.go.
+	ahead [][2]int64
 	// legacy is true when a rolled minute still needs the protocol-list
 	// fallback. Derived stats then read those minute rows for protocol bytes
 	// and leave the integer totals on the hourly rows.
@@ -31,6 +35,8 @@ type hourPlan struct {
 	// Set by hourPlanWith; zero in plans built elsewhere, which closes
 	// nothing.
 	mark int64
+	// deferred is true when aboveFloor moved stale hours to minute rows.
+	deferred bool
 }
 
 func (p hourPlan) useHours() bool {
@@ -125,15 +131,22 @@ func (s *SQLiteStore) snapshotHourPlan(ctx context.Context, tx *sql.Tx, tailnetI
 }
 
 func (s *SQLiteStore) hourPlanWith(ctx context.Context, q queryRower, tailnetID string, start, end, subdiv int64, planner func(start, end, mark int64) hourPlan) (hourPlan, error) {
-	if subdiv > 0 && subdiv < hourSeconds {
-		return hourPlan{minutes: [][2]int64{{start, end}}}, nil
-	}
-	mark, err := readHourMark(ctx, q, tailnetID)
+	start, end, subdiv, err := s.tieredBuckets(ctx, q, tailnetID, start, end, subdiv)
 	if err != nil {
 		return hourPlan{}, err
 	}
-	plan := planner(start, end, mark)
+	if subdiv > 0 && subdiv < hourSeconds {
+		return hourPlan{minutes: [][2]int64{{start, end}}}, nil
+	}
+	mark, floor, err := readHourBounds(ctx, q, tailnetID)
+	if err != nil {
+		return hourPlan{}, err
+	}
+	plan := planner(start, end, mark).aboveFloor(floor)
 	plan.mark = mark
+	if plan, err = planAheadHours(ctx, q, tailnetID, mark, plan); err != nil {
+		return hourPlan{}, err
+	}
 	if !plan.useHours() {
 		return plan, nil
 	}
@@ -155,6 +168,34 @@ func combineHourPlans(ranges [][2]int64, mark int64, allowHours bool) hourPlan {
 		plan.hours = append(plan.hours, one.hours...)
 	}
 	return plan
+}
+
+// aboveFloor moves the hours that start before floor to minute rows. Their
+// rollup rows still hold minutes that retention deleted; see
+// deferHourRollups.
+func (p hourPlan) aboveFloor(floor int64) hourPlan {
+	if floor <= 0 || len(p.hours) == 0 {
+		return p
+	}
+	out := hourPlan{legacy: p.legacy, mark: p.mark, deferred: true}
+	var moved [][2]int64
+	for _, span := range p.hours {
+		switch {
+		case span[0] >= floor:
+			out.hours = append(out.hours, span)
+		case span[1] <= floor:
+			moved = append(moved, span)
+		default:
+			moved = append(moved, [2]int64{span[0], floor})
+			out.hours = append(out.hours, [2]int64{floor, span[1]})
+		}
+	}
+	if len(moved) == 0 {
+		return p
+	}
+	out.minutes = append(moved, p.minutes...)
+	sort.Slice(out.minutes, func(i, j int) bool { return out.minutes[i][0] < out.minutes[j][0] })
+	return out
 }
 
 // hourRollupNewerMinSQL is the startup probe for one tailnet. The primary key
@@ -200,7 +241,7 @@ func (s *SQLiteStore) ensureHourRollupSchema(ctx context.Context) error {
 			return fmt.Errorf("failed to create node_pair_hours index: %w", err)
 		}
 	}
-	return nil
+	return s.ensureAheadRollupSchema(ctx)
 }
 
 func readHourMark(ctx context.Context, q queryRower, tailnetID string) (int64, error) {
@@ -215,6 +256,30 @@ func readHourMark(ctx context.Context, q queryRower, tailnetID string) (int64, e
 		return 0, err
 	}
 	return bucket, nil
+}
+
+// readHourBounds reads the rollup mark and the floor below which rollup
+// rows are stale, in one statement so both come from the same commit.
+func readHourBounds(ctx context.Context, q queryRower, tailnetID string) (mark, floor int64, err error) {
+	err = q.QueryRowContext(ctx, `
+		SELECT hour_rollup_bucket, hour_rollup_floor FROM backfill_state WHERE tailnet_id = ?
+	`, tailnetID).Scan(&mark, &floor)
+	if err == sql.ErrNoRows {
+		return -1, 0, nil
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	return mark, floor, nil
+}
+
+func setHourFloor(ctx context.Context, exec sqlExecer, tailnetID string, floor int64) error {
+	if _, err := exec.ExecContext(ctx, `
+		UPDATE backfill_state SET hour_rollup_floor = ? WHERE tailnet_id = ?
+	`, floor, tailnetID); err != nil {
+		return fmt.Errorf("failed to record hourly rollup floor for %q: %w", tailnetID, err)
+	}
+	return nil
 }
 
 func readHourLegacy(ctx context.Context, q queryRower, tailnetID string) (bool, error) {
@@ -277,7 +342,11 @@ func (s *SQLiteStore) backfillHourRollups(ctx context.Context) error {
 	}
 	closedThrough := floorMinute(time.Now().UTC().Unix())
 	for _, tailnetID := range tailnets {
-		if err := s.backfillHourRollupTailnet(ctx, tailnetID, closedThrough); err != nil {
+		limit, err := s.startupRollupLimit(ctx, tailnetID, closedThrough)
+		if err != nil {
+			return err
+		}
+		if err := s.backfillHourRollupTailnet(ctx, tailnetID, limit); err != nil {
 			return err
 		}
 	}
@@ -287,6 +356,9 @@ func (s *SQLiteStore) backfillHourRollups(ctx context.Context) error {
 func (s *SQLiteStore) backfillHourRollupTailnet(ctx context.Context, tailnetID string, closedThrough int64) error {
 	unlock := s.lockTailnet(tailnetID)
 	defer unlock()
+	if err := s.repairDeferredHourRollups(ctx, tailnetID); err != nil {
+		return err
+	}
 	var wrote int64
 	merged := false
 	for {
@@ -294,12 +366,12 @@ func (s *SQLiteStore) backfillHourRollupTailnet(ctx context.Context, tailnetID s
 		if err != nil {
 			return fmt.Errorf("failed to begin hourly rollup backfill: %w", err)
 		}
-		n, done, err := rollNextHourChunk(ctx, tx, tailnetID, closedThrough)
+		n, done, closed, err := rollNextHourChunkCached(ctx, tx, tailnetID, closedThrough)
 		if err != nil {
 			tx.Rollback()
 			return err
 		}
-		if err := s.commitWrite(tx, tailnetID); err != nil {
+		if err := s.commitWriteTouching(tx, tailnetID, closed); err != nil {
 			return fmt.Errorf("failed to commit hourly rollup backfill: %w", err)
 		}
 		wrote += n
@@ -369,11 +441,11 @@ func (s *SQLiteStore) rollOneChunk(ctx context.Context, tailnetID string, closed
 		return 0, false, fmt.Errorf("failed to begin hourly rollup: %w", err)
 	}
 	defer tx.Rollback()
-	n, done, err := rollNextHourChunk(ctx, tx, tailnetID, closedThrough)
+	n, done, closed, err := rollNextHourChunkCached(ctx, tx, tailnetID, closedThrough)
 	if err != nil {
 		return 0, false, err
 	}
-	if err := s.commitWrite(tx, tailnetID); err != nil {
+	if err := s.commitWriteTouching(tx, tailnetID, closed); err != nil {
 		return 0, false, fmt.Errorf("failed to commit hourly rollup: %w", err)
 	}
 	return n, done, nil
@@ -403,6 +475,9 @@ func rollNextHourChunk(ctx context.Context, tx *sql.Tx, tailnetID string, closed
 		if mark < 0 {
 			return 0, true, nil
 		}
+		if err := forgetAheadHours(ctx, tx, tailnetID, math.MinInt64, closedThrough); err != nil {
+			return 0, false, err
+		}
 		if err := setHourMark(ctx, tx, tailnetID, closedThrough-minuteSeconds); err != nil {
 			return 0, false, err
 		}
@@ -410,6 +485,13 @@ func rollNextHourChunk(ctx context.Context, tx *sql.Tx, tailnetID string, closed
 	}
 	hour := (next.Int64 / hourSeconds) * hourSeconds
 	chunkEnd := hour + hourSeconds
+	if adopted, stop, err := adoptAheadHour(ctx, tx, tailnetID, hour, closedThrough); err != nil {
+		return 0, false, err
+	} else if stop {
+		return 0, true, nil
+	} else if adopted {
+		return 0, chunkEnd >= closedThrough, nil
+	}
 	if chunkEnd > closedThrough {
 		chunkEnd = closedThrough
 	}
@@ -776,7 +858,25 @@ func nullText(s string) sql.NullString {
 // removed, and rebuilds an hour that the cutoff splits so the surviving
 // minutes still match a minute scan.
 func pruneHourRollups(ctx context.Context, tx *sql.Tx, tailnetID string, cutoff int64) (int64, error) {
-	res, err := tx.ExecContext(ctx, `
+	deleted, err := deleteExpiredHourRollups(ctx, tx, tailnetID, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	boundary := (cutoff / hourSeconds) * hourSeconds
+	if cutoff <= boundary {
+		return deleted, nil
+	}
+	n, err := rebuildHourRollup(ctx, tx, tailnetID, boundary, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return deleted + n, nil
+}
+
+// deleteExpiredHourRollups deletes the hourly rows of every hour that ends
+// at or before cutoff.
+func deleteExpiredHourRollups(ctx context.Context, exec sqlExecer, tailnetID string, cutoff int64) (int64, error) {
+	res, err := exec.ExecContext(ctx, `
 		DELETE FROM node_pair_hours
 		WHERE tailnet_id = ? AND bucket + ? <= ?
 	`, tailnetID, hourSeconds, cutoff)
@@ -787,37 +887,151 @@ func pruneHourRollups(ctx context.Context, tx *sql.Tx, tailnetID string, cutoff 
 	if err != nil {
 		return 0, fmt.Errorf("failed to count cleanup rows for node_pair_hours: %w", err)
 	}
-	boundary := (cutoff / hourSeconds) * hourSeconds
-	if cutoff <= boundary {
-		return deleted, nil
-	}
-	res, err = tx.ExecContext(ctx, `
+	return deleted, nil
+}
+
+// rebuildHourRollup replaces one hour's rollup rows with the rolled minutes
+// from `from` on, and returns how many rows it replaced.
+func rebuildHourRollup(ctx context.Context, tx *sql.Tx, tailnetID string, hour, from int64) (int64, error) {
+	res, err := tx.ExecContext(ctx, `
 		DELETE FROM node_pair_hours WHERE tailnet_id = ? AND bucket = ?
-	`, tailnetID, boundary)
+	`, tailnetID, hour)
 	if err != nil {
 		return 0, fmt.Errorf("failed to cleanup node_pair_hours: %w", err)
 	}
-	n, err := res.RowsAffected()
+	deleted, err := res.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("failed to count cleanup rows for node_pair_hours: %w", err)
 	}
-	deleted += n
-
 	mark, err := readHourMark(ctx, tx, tailnetID)
 	if err != nil {
 		return 0, err
 	}
-	if mark < cutoff {
+	if mark < from {
 		return deleted, nil
 	}
-	chunkEnd := boundary + hourSeconds
+	chunkEnd := hour + hourSeconds
 	if mark+minuteSeconds < chunkEnd {
 		chunkEnd = mark + minuteSeconds
 	}
-	if _, _, err := mergeMinutesIntoHour(ctx, tx, tailnetID, boundary, cutoff-1, chunkEnd); err != nil {
+	if _, _, err := mergeMinutesIntoHour(ctx, tx, tailnetID, hour, from-1, chunkEnd); err != nil {
 		return 0, err
 	}
 	return deleted, nil
+}
+
+// deferHourRollups is pruneHourRollups for a retention slice, which has
+// deleted the minute rows before upTo. It deletes the hours that expired
+// whole. An hour that upTo splits keeps its rows, and the floor moves past
+// it so that reads take that hour from minute rows until
+// finishHourRollupPrune rebuilds it. Rebuilding in every slice cost about
+// twelve rebuilds for each hour retention removed.
+//
+// The stale rows stay in place because some reads plan outside the
+// snapshot they read on. Such a read that planned before this commit still
+// finds the hour as it was, where deleted rows would drop the hour.
+func deferHourRollups(ctx context.Context, tx *sql.Tx, tailnetID string, upTo int64) error {
+	if _, err := deleteExpiredHourRollups(ctx, tx, tailnetID, upTo); err != nil {
+		return err
+	}
+	boundary := (upTo / hourSeconds) * hourSeconds
+	if upTo <= boundary {
+		return nil
+	}
+	mark, floor, err := readHourBounds(ctx, tx, tailnetID)
+	if err != nil {
+		return err
+	}
+	// An hour the mark has not reached has no rollup rows yet, and a later
+	// roll only sees the minutes that survived.
+	if mark < boundary || floor >= boundary+hourSeconds {
+		return nil
+	}
+	return setHourFloor(ctx, tx, tailnetID, boundary+hourSeconds)
+}
+
+// finishHourRollupPrune is pruneHourRollups for the end of a retention
+// pass. It also rebuilds any hour deferHourRollups left stale past cutoff,
+// which an interrupted pass followed by a longer retention can leave, and
+// clears the floor. It returns the time below which rollup rows changed.
+func finishHourRollupPrune(ctx context.Context, tx *sql.Tx, tailnetID string, cutoff int64) (int64, error) {
+	_, floor, err := readHourBounds(ctx, tx, tailnetID)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := pruneHourRollups(ctx, tx, tailnetID, cutoff); err != nil {
+		return 0, err
+	}
+	boundary := (cutoff / hourSeconds) * hourSeconds
+	below := boundary + hourSeconds
+	if floor <= 0 {
+		return below, nil
+	}
+	next := below
+	if cutoff <= boundary {
+		next = boundary
+	}
+	if err := rebuildHoursBelow(ctx, tx, tailnetID, next, floor); err != nil {
+		return 0, err
+	}
+	if err := setHourFloor(ctx, tx, tailnetID, 0); err != nil {
+		return 0, err
+	}
+	return max(below, floor), nil
+}
+
+// rebuildHoursBelow rebuilds every hour in [from, floor) that has minute or
+// rollup rows.
+func rebuildHoursBelow(ctx context.Context, tx *sql.Tx, tailnetID string, from, floor int64) error {
+	for from < floor {
+		var minute, rolled sql.NullInt64
+		if err := tx.QueryRowContext(ctx, minuteSeekMinSQL, tailnetID, from, floor).Scan(&minute); err != nil {
+			return fmt.Errorf("failed to find stale hourly rollup: %w", err)
+		}
+		if err := tx.QueryRowContext(ctx, rolledHourSeekSQL, tailnetID, from, floor).Scan(&rolled); err != nil {
+			return fmt.Errorf("failed to find stale hourly rollup: %w", err)
+		}
+		next := minute
+		if rolled.Valid && (!minute.Valid || rolled.Int64 < minute.Int64) {
+			next = rolled
+		}
+		if !next.Valid {
+			return nil
+		}
+		hour := (next.Int64 / hourSeconds) * hourSeconds
+		if _, err := rebuildHourRollup(ctx, tx, tailnetID, hour, hour); err != nil {
+			return err
+		}
+		from = hour + hourSeconds
+	}
+	return nil
+}
+
+// repairDeferredHourRollups rebuilds the hours an interrupted retention
+// pass left stale. Reads are correct without it, but take those hours from
+// minute rows, and with retention turned off no later pass would. The
+// caller holds the tailnet lock.
+func (s *SQLiteStore) repairDeferredHourRollups(ctx context.Context, tailnetID string) error {
+	_, floor, err := readHourBounds(ctx, s.writer, tailnetID)
+	if err != nil || floor <= 0 {
+		return err
+	}
+	tx, err := s.beginWrite(ctx, tailnetID)
+	if err != nil {
+		return fmt.Errorf("failed to begin hourly rollup repair: %w", err)
+	}
+	defer tx.Rollback()
+	if err := rebuildHoursBelow(ctx, tx, tailnetID, 0, floor); err != nil {
+		return err
+	}
+	if err := setHourFloor(ctx, tx, tailnetID, 0); err != nil {
+		return err
+	}
+	if err := s.commitPrune(tx, tailnetID, floor); err != nil {
+		return fmt.Errorf("failed to commit hourly rollup repair: %w", err)
+	}
+	s.hourCache.invalidateBelow(tailnetID, floor)
+	return nil
 }
 
 // unionPairRows stacks minute edges and hourly middles. minuteCols and

@@ -191,7 +191,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("Configuration error: %v", err)
 	}
-	registry, err := services.NewRegistry(ctx, tailnets, store, pollerConfig)
+	newRegistry := services.NewRegistry
+	if isolate, _ := config.LoadIsolateTailnetFailures(); isolate { // checked by cfg.Validate
+		newRegistry = services.NewIsolatingRegistry
+	}
+	registry, err := newRegistry(ctx, tailnets, store, pollerConfig)
 	if err != nil {
 		log.Fatalf("Failed to configure tailnets: %v", err)
 	}
@@ -253,6 +257,9 @@ func main() {
 		log.Fatalf("Configuration error: %v", err)
 	}
 	auditMgr := startAudit(ctx, pollerCtx, auditCfg, tailnets, registry)
+	if promMetrics != nil && auditCfg.Enabled {
+		promMetrics.InstrumentAudit(auditMgr, auditCfg.DBPath)
+	}
 	handlerService.UseAudit(auditMgr, handlers.NewAuditGate(auditMgr != nil, auditCfg.Viewers))
 
 	router, err := newRouter(cfg, handlerService, requestWhoIs, promMetrics, metricsHandler)

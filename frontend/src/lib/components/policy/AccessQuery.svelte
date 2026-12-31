@@ -2,9 +2,17 @@
 	import { X } from 'lucide-svelte';
 	import { queryText, queryDirection, queryResult, runQuery, clearQuery, policyGraph } from '#lib/stores/policy-store';
 	import type { AccessEdgeMeta } from '#lib/policy-engine/types';
+	import PartialResultNotice from './PartialResultNotice.svelte';
 
 	let selectorInput = $state($queryText);
 	let direction = $state<'inbound' | 'outbound'>($queryDirection);
+
+	// Follow queries started elsewhere, such as a link or a graph click.
+	$effect(() => {
+		if (!$queryText) return;
+		selectorInput = $queryText;
+		direction = $queryDirection;
+	});
 
 	function handleQuery() {
 		if (!selectorInput.trim()) return;
@@ -48,6 +56,7 @@
 		ports?: string[];
 		ip?: string[];
 		count: number;
+		partialCoverage: boolean;
 	}
 
 	function formatCapValue(val: any): string {
@@ -83,6 +92,7 @@
 			const existing = map.get(key);
 			if (existing) {
 				existing.count++;
+				existing.partialCoverage &&= !!m.partialCoverage;
 			} else {
 				const edge = edgeMap.get(m.edgeId);
 				const meta = edge?.meta as AccessEdgeMeta | undefined;
@@ -102,7 +112,8 @@
 					appCaps: caps,
 					ports: meta?.ports,
 					ip: meta?.ip,
-					count: 1
+					count: 1,
+					partialCoverage: !!m.partialCoverage
 				});
 			}
 		}
@@ -117,7 +128,7 @@
 			<input
 				type="text"
 				class="w-full rounded-md border border-input bg-background py-1.5 pl-2 pr-7 text-xs pointer-coarse:min-h-11 pointer-coarse:text-base"
-				placeholder="user@example.com, tag:server..."
+				placeholder="user@example.com, tag:server, IP..."
 				bind:value={selectorInput}
 				onkeydown={handleKeydown}
 			/>
@@ -148,6 +159,11 @@
 			</button>
 		</div>
 
+		{#if $queryResult?.defaultAllowAll}
+			<div class="text-xs text-muted-foreground">This policy has no acls or grants section, so Tailscale allows all traffic.</div>
+		{/if}
+		<PartialResultNotice items={$queryResult?.unevaluated ?? []} />
+
 		{#if groupedMatches.length > 0}
 			<div class="space-y-1 pt-1">
 				{#each groupedMatches as gm}
@@ -157,17 +173,20 @@
 								class="mt-0.5 inline-block shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold uppercase"
 								style="color: {edgeColor[gm.edgeType] ?? 'var(--color-edge-relation)'}; background: color-mix(in srgb, {edgeColor[gm.edgeType] ?? 'var(--color-edge-relation)'} 15%, transparent)"
 							>{gm.edgeType}</span>
-							<span class="text-muted-foreground">{gm.fullLabel}</span>
+							<span class="min-w-0 break-words text-muted-foreground">{gm.fullLabel}</span>
 						</div>
 						{#if gm.ip?.length && !gm.ip.includes('*')}
 							<div class="mt-1 text-[10px] text-muted-foreground/70">
-								proto: {gm.ip.join(', ')}
+								ports: {gm.ip.join(', ')}
 							</div>
 						{/if}
 						{#if gm.ports?.length}
 							<div class="mt-0.5 text-[10px] text-muted-foreground/70">
 								ports: {gm.ports.join(', ')}
 							</div>
+						{/if}
+						{#if gm.partialCoverage}
+							<div class="mt-0.5 text-[10px] text-muted-foreground/70">Covers only part of this selection</div>
 						{/if}
 						{#if gm.appCaps.length > 0}
 							<div class="mt-1 space-y-1">
@@ -185,7 +204,9 @@
 				{/each}
 				<div class="pt-1 text-[10px] text-muted-foreground/60">{groupedMatches.length} unique rules ({$queryResult?.matches.length ?? 0} total)</div>
 			</div>
-		{:else if $queryResult}
+		{:else if $queryResult?.unevaluated?.length}
+			<div class="text-xs text-muted-foreground">No confirmed matches found.</div>
+		{:else if $queryResult && !$queryResult.defaultAllowAll}
 			<div class="text-xs text-muted-foreground">No matches found.</div>
 		{/if}
 	</div>

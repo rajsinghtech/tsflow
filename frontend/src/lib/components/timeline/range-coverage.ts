@@ -1,17 +1,40 @@
 import { DEFAULT_WINDOW_MS, MIN_WINDOW_MS, formatWindow, type TrafficPoint } from './time-window';
 import { formatStamp, type RangeIntent, type TimeZoneMode } from './time-range-url';
+import type { HourlyWindow } from '#lib/utils/hourly-only';
 
 export interface Span {
 	start: number;
 	end: number;
 }
 
-export type MissingReason = 'before-start' | 'after-end' | 'gap';
+export type MissingReason = 'before-start' | 'after-end' | 'gap' | 'backlog';
 
+// backlog is the span of flow logs still waiting to be ingested, set when the
+// window overlaps it.
 export type RangeCoverage =
 	| { kind: 'full' }
-	| { kind: 'partial'; coveredMs: number; totalMs: number; reason: MissingReason }
-	| { kind: 'none'; reason: MissingReason | 'no-data' };
+	| { kind: 'partial'; coveredMs: number; totalMs: number; reason: MissingReason; backlog?: Span }
+	| { kind: 'none'; reason: MissingReason | 'no-data'; backlog?: Span };
+
+// The span the poller reports as not ingested yet.
+export function unfilledSpan(status: { unfilled?: { start: string; end: string } } | null | undefined): Span | null {
+	if (!status?.unfilled) return null;
+	const start = Date.parse(status.unfilled.start);
+	const end = Date.parse(status.unfilled.end);
+	return end > start ? { start, end } : null;
+}
+
+export function overlaps(a: Span, b: Span | null | undefined): boolean {
+	return !!b && a.start < b.end && b.start < a.end;
+}
+
+export function spanKey(span: Span | null | undefined): string {
+	return span ? `${span.start}-${span.end}` : '';
+}
+
+export function backlogDetail(backlog: Span, zone: TimeZoneMode): string {
+	return `Flow logs from ${formatStamp(new Date(backlog.start), zone)} to ${formatStamp(new Date(backlog.end), zone)} are not all ingested yet.`;
+}
 
 const HOUR_MS = 60 * 60 * 1000;
 // Overview buckets are hourly, so edges within a few minutes are noise.
@@ -37,8 +60,20 @@ export function rangeCoverage(
 	start: number,
 	end: number,
 	coverage: Span | null,
-	spans: Span[] | null
+	spans: Span[] | null,
+	backlog: Span | null = null
 ): RangeCoverage {
+	const result = storedRangeCoverage(start, end, coverage, spans);
+	if (!backlog || !(end > start) || !overlaps({ start, end }, backlog)) return result;
+	if (result.kind === 'none') return { ...result, reason: result.reason === 'no-data' ? 'no-data' : 'backlog', backlog };
+	if (result.kind === 'partial') return { ...result, reason: 'backlog', backlog };
+	// Hourly buckets can hide a partly filled gap, so count the overlap as missing.
+	const total = end - start;
+	const missing = Math.min(end, backlog.end) - Math.max(start, backlog.start);
+	return { kind: 'partial', coveredMs: total - missing, totalMs: total, reason: 'backlog', backlog };
+}
+
+function storedRangeCoverage(start: number, end: number, coverage: Span | null, spans: Span[] | null): RangeCoverage {
 	if (!(end > start)) return { kind: 'full' };
 	if (!coverage || !(coverage.end > coverage.start)) return { kind: 'none', reason: 'no-data' };
 	const lo = Math.max(start, coverage.start);
@@ -85,6 +120,7 @@ export interface CoverageNote {
 // Short text for the header bar and the picker. Full coverage says nothing.
 export function coverageNote(result: RangeCoverage, coverage: Span | null, zone: TimeZoneMode): CoverageNote | null {
 	if (result.kind === 'full') return null;
+	if (result.backlog) return { tone: 'warning', text: 'Backlog replaying', detail: backlogDetail(result.backlog, zone) };
 	const startsAt = coverage ? `Stored data starts ${formatStamp(new Date(coverage.start), zone)}.` : '';
 	const endsAt = coverage ? `Stored data ends ${formatStamp(new Date(coverage.end), zone)}.` : '';
 	if (result.kind === 'none') {
@@ -106,8 +142,19 @@ export function coverageNote(result: RangeCoverage, coverage: Span | null, zone:
 	};
 }
 
+export function hourlyNote(window: HourlyWindow | null, zone: TimeZoneMode): CoverageNote | null {
+	if (!window) return null;
+	const until = formatStamp(new Date(window.until), zone);
+	return {
+		tone: 'muted',
+		text: 'Hourly data only',
+		detail: `Only hourly totals are kept before ${until}. Showing ${storedRangeLabel(window, zone)}.`
+	};
+}
+
 // The line under "No data in this range".
 export function emptyRangeReason(result: RangeCoverage): string {
+	if (result.kind !== 'full' && result.backlog) return 'Flow logs for this range are still being ingested. Check back shortly.';
 	if (result.kind === 'none') {
 		if (result.reason === 'no-data') return 'No flow data is stored yet.';
 		if (result.reason === 'before-start') return 'This range ends before stored data starts.';

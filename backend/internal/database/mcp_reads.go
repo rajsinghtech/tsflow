@@ -93,7 +93,8 @@ func (s *SQLiteStore) ListDevicePeers(ctx context.Context, tailnetID string, nod
 
 // FlowsBetween returns aggregated traffic for pairs whose stored endpoints
 // lie in the two id sets, in either direction. An empty trafficTypes list
-// leaves out physical rows.
+// leaves out physical rows. Unlike other reads, Ports holds every merged
+// port, so the caller can tell when its own cut drops some.
 func (s *SQLiteStore) FlowsBetween(ctx context.Context, tailnetID string, srcIDs, dstIDs []string, start, end time.Time, trafficTypes []string) ([]NodePairAggregate, error) {
 	if err := checkTailnetID(tailnetID); err != nil {
 		return nil, err
@@ -153,7 +154,15 @@ func (s *SQLiteStore) FlowsBetween(ctx context.Context, tailnetID string, srcIDs
 			return nil, err
 		}
 	}
-	return sortedPairAggregates(grouped)
+	rows, err := sortedPairAggregates(grouped)
+	for i := range rows {
+		r := &rows[i]
+		g := grouped[pairGroupKey{src: r.SrcNodeID, dst: r.DstNodeID, traffic: r.TrafficType}]
+		if len(g.ports.items) > 20 {
+			r.Ports = formatPortsLimit(g.ports, 0)
+		}
+	}
+	return rows, err
 }
 
 func sqlNotIn(column string, ids []string) (string, []any) {

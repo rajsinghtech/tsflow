@@ -20,6 +20,8 @@ type TailnetRuntime struct {
 	DisplayName string
 	Service     *TailscaleService
 	Poller      *Poller
+	// setup is set for a tailnet that failed to set up at startup.
+	setup *pendingSetup
 }
 
 // Registry holds one service and one poller per tailnet. Each poller runs in
@@ -30,10 +32,15 @@ type Registry struct {
 	order   []string
 	byID    map[string]*TailnetRuntime
 	started bool
+
+	isolate bool
+	// stopSetups ends the retries of tailnets that failed to set up.
+	stopSetups func()
 }
 
 // PollerConfigFrom builds the process-wide poller settings from config.
-// Per-tailnet id and flow source overrides are applied later by NewRegistry.
+// Per-tailnet id, flow source, retention and backfill overrides are applied
+// later by NewRegistry.
 func PollerConfigFrom(cfg *config.Config) (PollerConfig, error) {
 	if cfg == nil {
 		return PollerConfig{}, fmt.Errorf("config is nil")
@@ -56,12 +63,18 @@ func PollerConfigFrom(cfg *config.Config) (PollerConfig, error) {
 			return PollerConfig{}, fmt.Errorf("TSFLOW_RETENTION: %w", err)
 		}
 	}
+	if pc.MinuteRetention, err = config.ParseMinuteRetention(cfg.MinuteRetention); err != nil {
+		return PollerConfig{}, err
+	}
 	pc.FlowBackend, err = cfg.EffectiveFlowBackend()
 	if err != nil {
 		return PollerConfig{}, err
 	}
 	if (pc.FlowBackend == config.FlowBackendS3 || pc.FlowBackend == config.FlowBackendGCS) && cfg.Retention == "" {
 		pc.Retention = 0
+	}
+	if pc.Retention > 0 && pc.MinuteRetention >= pc.Retention {
+		return PollerConfig{}, fmt.Errorf("TSFLOW_MINUTE_RETENTION (%s) must be shorter than TSFLOW_RETENTION (%s)", pc.MinuteRetention, pc.Retention)
 	}
 	// Match the historical startup path: a lookback that is not used by the
 	// API backend is ignored when it does not parse. S3 mode is rejected
@@ -109,13 +122,20 @@ func objectStoreAuth(cfg *config.Config, backend string) string {
 // NewRegistry builds one Tailscale service and one poller per spec. The
 // pollers share store and stamp their own tailnet id on every write.
 func NewRegistry(ctx context.Context, specs []config.TailnetSpec, store database.Store, base PollerConfig) (*Registry, error) {
+	return newRegistry(ctx, specs, store, base, false)
+}
+
+func newRegistry(ctx context.Context, specs []config.TailnetSpec, store database.Store, base PollerConfig, isolate bool) (*Registry, error) {
 	if len(specs) == 0 {
 		return nil, fmt.Errorf("at least one tailnet is required")
 	}
 	reg := &Registry{
 		order: make([]string, 0, len(specs)),
 		byID:  make(map[string]*TailnetRuntime, len(specs)),
+
+		isolate: isolate,
 	}
+	catchUpSlots := make(chan struct{}, maxConcurrentCatchUps)
 	for _, spec := range specs {
 		if spec.ID == "" {
 			return nil, fmt.Errorf("tailnet id is required")
@@ -125,6 +145,23 @@ func NewRegistry(ctx context.Context, specs []config.TailnetSpec, store database
 		}
 		pollerCfg := base
 		pollerCfg.TailnetID = spec.ID
+		if spec.Retention != nil {
+			pollerCfg.Retention = *spec.Retention
+		}
+		if spec.InitialBackfill != nil {
+			pollerCfg.InitialBackfill = *spec.InitialBackfill
+		}
+		if spec.MinuteRetention != nil {
+			pollerCfg.MinuteRetention = *spec.MinuteRetention
+		}
+		if pollerCfg.Retention > 0 && pollerCfg.MinuteRetention >= pollerCfg.Retention {
+			if spec.MinuteRetention != nil {
+				return nil, fmt.Errorf("tailnet %q minute_retention (%s) must be shorter than its retention (%s)", spec.ID, pollerCfg.MinuteRetention, pollerCfg.Retention)
+			}
+			// This tailnet keeps everything for less time than the shared
+			// minute window, so there is nothing to tier.
+			pollerCfg.MinuteRetention = 0
+		}
 		resolved := spec.ResolveFlow(flowSourceFromPoller(base))
 		pollerCfg.FlowBackend = resolved.Backend
 		pollerCfg.ObjectStore.Bucket = resolved.Bucket
@@ -135,15 +172,28 @@ func NewRegistry(ctx context.Context, specs []config.TailnetSpec, store database
 		pollerCfg.ObjectStore.RoleARN = resolved.RoleARN
 		pollerCfg.ObjectStore.WebIdentityTokenFile = resolved.WebIdentityTokenFile
 		pollerCfg.ObjectStore.UsePathStyle = resolved.UsePathStyle
+		if spec.SetupError != nil {
+			reg.order = append(reg.order, spec.ID)
+			reg.byID[spec.ID] = newPendingRuntime(ctx, spec, spec.SetupError.Err, spec.SetupError.Retry, store, pollerCfg)
+			continue
+		}
 		service := NewTailscaleService(spec.ServiceConfig(nil))
 		if service.baseURL == "" {
 			return nil, fmt.Errorf("tailnet %q is missing an API URL", spec.ID)
 		}
 		poller := NewPoller(service, store, pollerCfg)
+		poller.catchUpSlots = catchUpSlots
 		if pollerCfg.FlowBackend == config.FlowBackendS3 || pollerCfg.FlowBackend == config.FlowBackendGCS {
 			source, err := NewObjectStoreSource(ctx, pollerCfg.ObjectStore)
 			if err != nil {
-				return nil, fmt.Errorf("tailnet %q object store: %w", spec.ID, err)
+				err = fmt.Errorf("tailnet %q object store: %w", spec.ID, err)
+				if !isolate {
+					return nil, err
+				}
+				retry := func() (config.TailnetSpec, error) { return spec, nil }
+				reg.order = append(reg.order, spec.ID)
+				reg.byID[spec.ID] = newPendingRuntime(ctx, spec, err, retry, store, pollerCfg)
+				continue
 			}
 			poller.ConfigureObjectStore(source)
 		}
@@ -155,6 +205,9 @@ func NewRegistry(ctx context.Context, specs []config.TailnetSpec, store database
 			Service:     service,
 			Poller:      poller,
 		}
+	}
+	if err := reg.checkSomeTailnetReady(); err != nil {
+		return nil, err
 	}
 	return reg, nil
 }
@@ -202,9 +255,13 @@ func (r *Registry) Start(ctx context.Context) error {
 		entries = append(entries, r.byID[id])
 	}
 	r.mu.Unlock()
+	r.startSetups(ctx, entries)
 
 	var errs []error
 	for _, entry := range entries {
+		if entry.setup != nil {
+			continue
+		}
 		if err := entry.Poller.Start(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("tailnet %q: %w", entry.ID, err))
 		}
@@ -223,6 +280,12 @@ func (r *Registry) Start(ctx context.Context) error {
 func (r *Registry) Stop() {
 	if r == nil {
 		return
+	}
+	r.mu.RLock()
+	stopSetups := r.stopSetups
+	r.mu.RUnlock()
+	if stopSetups != nil {
+		stopSetups()
 	}
 	for _, entry := range r.List() {
 		if entry.Poller != nil {

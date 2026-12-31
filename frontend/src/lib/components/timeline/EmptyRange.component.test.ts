@@ -83,4 +83,16 @@ describe('EmptyRange', () => {
 		await tick();
 		expect(status?.textContent).toContain('No data in this range');
 	});
+
+	it('says a backlog is replaying', async () => {
+		const coverage = stores.window as import('svelte/store').Writable<unknown>;
+		coverage.set({ kind: 'none', reason: 'backlog', backlog: { start: 0, end: 1 } });
+		target = document.createElement('div');
+		document.body.appendChild(target);
+		component = mount(EmptyRange, { target, props: {} });
+		await tick();
+		const status = document.querySelector('[data-testid="empty-range"]');
+		expect(status?.textContent).toContain('Backlog replaying');
+		expect(status?.textContent).toContain('still being ingested');
+	});
 });

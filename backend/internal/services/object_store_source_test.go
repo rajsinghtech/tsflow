@@ -93,7 +93,9 @@ func newTestObjectStoreWithPageSize(t *testing.T, objects []testObject, maxObjec
 		if r.URL.Query().Get("list-type") == "2" {
 			keys := make([]string, 0, len(byKey))
 			for key := range byKey {
-				keys = append(keys, key)
+				if strings.HasPrefix(key, r.URL.Query().Get("prefix")) {
+					keys = append(keys, key)
+				}
 			}
 			sort.Strings(keys)
 
@@ -413,7 +415,9 @@ func TestObjectStorePollCapsObjectsAndUsesDeterministicEqualTimestampOrder(t *te
 	if err := poller.pollObjectStore(ctx, start, end); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{objects[1].key, objects[2].key} {
+	// Equal timestamps sort by key (a, b, c). A budget of two takes the
+	// oldest and the newest and defers b.
+	for _, key := range []string{objects[1].key, objects[0].key} {
 		seen, err := store.IsObjectIngested(ctx, database.DefaultTailnetID, key)
 		if err != nil {
 			t.Fatal(err)
@@ -422,26 +426,26 @@ func TestObjectStorePollCapsObjectsAndUsesDeterministicEqualTimestampOrder(t *te
 			t.Fatalf("expected %s to be ingested", key)
 		}
 	}
-	seen, err := store.IsObjectIngested(ctx, database.DefaultTailnetID, objects[0].key)
+	seen, err := store.IsObjectIngested(ctx, database.DefaultTailnetID, objects[2].key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if seen {
-		t.Fatalf("expected cap to defer %s", objects[0].key)
+		t.Fatalf("expected cap to defer %s", objects[2].key)
 	}
 
 	pairs, err := store.GetNodePairAggregates(ctx, database.DefaultTailnetID, start, end)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pairs) != 1 || pairs[0].TxBytes != 30 || pairs[0].FlowCount != 2 {
-		t.Fatalf("first capped poll pairs = %+v, want 30 bytes and two flows", pairs)
+	if len(pairs) != 1 || pairs[0].TxBytes != 40 || pairs[0].FlowCount != 2 {
+		t.Fatalf("first capped poll pairs = %+v, want 40 bytes and two flows", pairs)
 	}
 	state, err := store.GetPollState(ctx, database.DefaultTailnetID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	objectTime, _ := objectTime(objects[0].key)
+	objectTime, _ := objectTime(objects[2].key)
 	if !state.LastPollEnd.Equal(objectTime) {
 		t.Fatalf("poll cursor = %v, want %v", state.LastPollEnd, objectTime)
 	}
@@ -449,12 +453,12 @@ func TestObjectStorePollCapsObjectsAndUsesDeterministicEqualTimestampOrder(t *te
 	if err := poller.pollObjectStore(ctx, state.LastPollEnd, end); err != nil {
 		t.Fatal(err)
 	}
-	seen, err = store.IsObjectIngested(ctx, database.DefaultTailnetID, objects[0].key)
+	seen, err = store.IsObjectIngested(ctx, database.DefaultTailnetID, objects[2].key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !seen {
-		t.Fatalf("expected deferred object %s to be ingested on repoll", objects[0].key)
+		t.Fatalf("expected deferred object %s to be ingested on repoll", objects[2].key)
 	}
 	pairs, err = store.GetNodePairAggregates(ctx, database.DefaultTailnetID, start, end)
 	if err != nil {
@@ -462,6 +466,102 @@ func TestObjectStorePollCapsObjectsAndUsesDeterministicEqualTimestampOrder(t *te
 	}
 	if len(pairs) != 1 || pairs[0].TxBytes != 60 || pairs[0].FlowCount != 3 {
 		t.Fatalf("after repoll pairs = %+v, want 60 bytes and three flows", pairs)
+	}
+}
+
+func TestObjectStoreBacklogAfterOutageStillIngestsNewestObjects(t *testing.T) {
+	// The cursor was saved before a 24 hour outage that spans midnight.
+	// Objects kept arriving every five minutes, named by upload time.
+	cursor := time.Date(2026, 5, 8, 12, 0, 0, 0, time.UTC)
+	restart := time.Date(2026, 5, 9, 12, 0, 0, 0, time.UTC)
+	end := restart.Add(35 * time.Minute)
+	var objects []testObject
+	for at := cursor.Add(5 * time.Minute); at.Before(end); at = at.Add(5 * time.Minute) {
+		key := "network/" + at.Format("2006/01/02/2006-01-02-15-04-05") + ".ndjson.gz"
+		objects = append(objects, compressedTestFlowObject(t, key, "node-a", at.Add(-4*time.Minute), 7, ".gz"))
+	}
+	const maxObjects = 8
+	source, server := newTestObjectStore(t, objects, maxObjects)
+	defer server.Close()
+	source.cfg.Prefix = "network/"
+	source.cfg.Lookback = 15 * time.Minute
+	poller, db := newObjectStoreTestPoller(t, source, maxObjects)
+	poller.config.Retention = 0
+	ctx := context.Background()
+
+	if err := poller.pollObjectStore(ctx, cursor, end); err != nil {
+		t.Fatal(err)
+	}
+	recent, err := db.store.GetBandwidth(ctx, database.DefaultTailnetID, restart, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recent) != liveObjectShare(maxObjects, 0) {
+		t.Fatalf("buckets after %s = %d, want %d from the newest objects", restart.Format(time.RFC3339), len(recent), liveObjectShare(maxObjects, 0))
+	}
+	state, err := db.store.GetPollState(ctx, database.DefaultTailnetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstDeferred, _ := objectTime(objects[maxObjects-liveObjectShare(maxObjects, 0)].key)
+	if !state.LastPollEnd.Equal(firstDeferred) {
+		t.Fatalf("poll cursor = %v, want the oldest deferred object %v", state.LastPollEnd, firstDeferred)
+	}
+
+	for polls := 1; polls < len(objects); polls++ {
+		state, err = db.store.GetPollState(ctx, database.DefaultTailnetID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := poller.pollObjectStore(ctx, state.LastPollEnd, end); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, object := range objects {
+		seen, err := db.store.IsObjectIngested(ctx, database.DefaultTailnetID, object.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !seen {
+			t.Fatalf("backlog object %s was never ingested", object.key)
+		}
+	}
+	pairs, err := db.store.GetNodePairAggregates(ctx, database.DefaultTailnetID, cursor, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pairs) != 1 || pairs[0].FlowCount != int64(len(objects)) || pairs[0].TxBytes != int64(7*len(objects)) {
+		t.Fatalf("pairs = %+v, want one flow of 7 bytes from each of %d objects", pairs, len(objects))
+	}
+}
+
+func TestSelectObjectsSplitsBudgetOnlyWithBacklog(t *testing.T) {
+	base := time.Date(2026, 5, 8, 12, 0, 0, 0, time.UTC)
+	pending := make([]flowObject, 10)
+	for i := range pending {
+		pending[i] = flowObject{key: strconv.Itoa(i), logTime: base.Add(time.Duration(i) * 5 * time.Minute)}
+	}
+
+	selected, deferredAt := selectObjects(pending[:4], 4, liveObjectShare(4, 0))
+	if len(selected) != 4 || !deferredAt.IsZero() {
+		t.Fatalf("no backlog: selected %d, deferred at %v; want all 4 and none deferred", len(selected), deferredAt)
+	}
+
+	selected, deferredAt = selectObjects(pending, 4, liveObjectShare(4, 0))
+	var keys []string
+	for _, obj := range selected {
+		keys = append(keys, obj.key)
+	}
+	if got := strings.Join(keys, ","); got != "8,9,0,1" {
+		t.Fatalf("selected %s, want the two newest and then the two oldest (8,9,0,1)", got)
+	}
+	if !deferredAt.Equal(pending[2].logTime) {
+		t.Fatalf("deferred at %v, want %v", deferredAt, pending[2].logTime)
+	}
+
+	selected, deferredAt = selectObjects(pending, 1, liveObjectShare(1, 0))
+	if len(selected) != 1 || selected[0].key != "0" || !deferredAt.Equal(pending[1].logTime) {
+		t.Fatalf("budget of one: selected %+v, deferred at %v; want only the oldest", selected, deferredAt)
 	}
 }
 
@@ -575,7 +675,10 @@ func TestObjectStoreRepairsPartiallyMissingMetadataOutsideLookback(t *testing.T)
 	}
 
 	// The object is outside the requested range and the source lookback. The
-	// metadata index must still identify it for repair before listing objects.
+	// metadata index must still identify it for repair before listing objects
+	// on the first poll after a restart.
+	poller = NewPoller(nil, store, poller.config)
+	poller.ConfigureObjectStore(source)
 	if err := poller.pollObjectStore(ctx, end, end.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
