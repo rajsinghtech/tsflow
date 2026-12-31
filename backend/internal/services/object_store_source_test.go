@@ -575,7 +575,10 @@ func TestObjectStoreRepairsPartiallyMissingMetadataOutsideLookback(t *testing.T)
 	}
 
 	// The object is outside the requested range and the source lookback. The
-	// metadata index must still identify it for repair before listing objects.
+	// metadata index must still identify it for repair before listing objects
+	// on the first poll after a restart.
+	poller = NewPoller(nil, store, poller.config)
+	poller.ConfigureObjectStore(source)
 	if err := poller.pollObjectStore(ctx, end, end.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}

@@ -334,8 +334,15 @@ func (s *ObjectStoreSource) Poll(ctx context.Context, p *Poller, start, end time
 	// Metadata hydration repairs an auxiliary index for already-ingested
 	// objects. A stale or unreadable historical object must not prevent newer
 	// objects from being listed and ingested, so retain the error and continue.
-	if err := s.hydrateMissingMetadata(ctx, p); err != nil {
-		log.Printf("Warning: historical metadata hydration incomplete: %v", err)
+	// Finding those objects scans every node of every ingested object, and
+	// ingest writes metadata and its index together, so look once per start
+	// and again only while a repair is unfinished.
+	if !p.metadataChecked {
+		done, err := s.hydrateMissingMetadata(ctx, p)
+		if err != nil {
+			log.Printf("Warning: historical metadata hydration incomplete: %v", err)
+		}
+		p.metadataChecked = done
 	}
 
 	objects, err := s.listObjects(ctx, start.Add(-s.cfg.Lookback), end)
@@ -478,17 +485,22 @@ func (s *ObjectStoreSource) clearReadFailure(key string) {
 // hydrateMissingMetadata repairs historical node identities independently of
 // the flow cursor and S3 lookback. This matters after a partial metadata-table
 // loss or when a database created before metadata hydration is upgraded.
-func (s *ObjectStoreSource) hydrateMissingMetadata(ctx context.Context, p *Poller) error {
+// done is true when nothing is left that a later poll could repair.
+func (s *ObjectStoreSource) hydrateMissingMetadata(ctx context.Context, p *Poller) (done bool, err error) {
 	keys, err := p.store.GetObjectsNeedingMetadata(ctx, p.tailnetIDOrDefault(), s.cfg.MaxObjects)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var firstErr error
+	repaired, retry := 0, false
 	for _, key := range keys {
 		_, nodeMetadata, err := s.readFlowLogs(ctx, p, key)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("failed to hydrate metadata from %s: %w", key, err)
+			}
+			if !permanentReadError(err) {
+				retry = true
 			}
 			continue
 		}
@@ -498,6 +510,7 @@ func (s *ObjectStoreSource) hydrateMissingMetadata(ctx context.Context, p *Polle
 				if firstErr == nil {
 					firstErr = fmt.Errorf("failed to persist metadata from %s: %w", key, err)
 				}
+				retry = true
 				continue
 			}
 		}
@@ -505,9 +518,14 @@ func (s *ObjectStoreSource) hydrateMissingMetadata(ctx context.Context, p *Polle
 			if firstErr == nil {
 				firstErr = fmt.Errorf("failed to mark metadata hydrated for %s: %w", key, err)
 			}
+			retry = true
+			continue
 		}
+		repaired++
 	}
-	return firstErr
+	// A full batch may have left more objects behind it.
+	more := len(keys) >= s.cfg.MaxObjects && repaired > 0
+	return !retry && !more, firstErr
 }
 
 func objectMetadataIDs(nodes []database.NodeMetadata) []string {
