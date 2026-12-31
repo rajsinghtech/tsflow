@@ -546,9 +546,9 @@ Claude's "Add custom connector" setting connects from Anthropic's cloud rather t
 | `top_talkers` | Busiest devices over a window, by bytes or flows |
 | `top_pairs` | Busiest device pairs over a window |
 | `flows_between` | Bytes, protocols, and ports between two devices, IPs, or CIDRs |
-| `device_peers` | Who one device talks to most |
-| `device_timeline` | One device's bytes over time, split by traffic type |
-| `new_connections` | Pairs first seen in the window and absent from the lookback before it |
+| `device_peers` | Who one device or flow address talks to most |
+| `device_timeline` | One device's or flow address's bytes over time, split by traffic type |
+| `new_connections` | Pairs first seen in the window and absent from the lookback before it, with bytes and first-seen time |
 | `stats_overview` | Network-wide protocol, traffic-type, flow, and pair totals |
 | `audit_search` | Configuration audit log search (only with audit logs on and for audit viewers) |
 | `audit_overview` | Audit totals by category, busiest times, policy edits, keys and settings (same condition) |
@@ -556,6 +556,8 @@ Claude's "Add custom connector" setting connects from Anthropic's cloud rather t
 | `user_last_login` | A user's last device, console and web logins (same condition) |
 
 Every tool is marked read-only and reads stored rollups. `start` and `end` take RFC3339 (`2026-01-02T15:04:05Z`) or a time relative to now (`now-2h`, `2h ago`, `last 24h`, `last week`). Windows default to the last hour and stop at 7 days. `lookback` takes durations like `24h`, `3d`, or `1w`, up to 7 days. Lists default to 20 rows, stop at 100 per page, and page with `offset` up to 1000. Physical transport is excluded unless `trafficTypes` includes `physical`. DERP relays are labeled `DERP relay`. Pass `tailnet` when more than one tailnet is configured.
+
+`flows_between`, `device_peers` and `device_timeline` also accept endpoints that exist only in flows, such as a subnet address or a node id from `top_talkers`, when the view is unscoped. A hostname that matches nothing is an error. A CIDR in `flows_between` covers up to 64 devices or addresses. `portsTruncated` marks a flow whose `ports` list is incomplete: only the 20 busiest ports per pair are kept. `device_timeline` uses one-minute buckets up to 2 hours and hourly buckets beyond. `new_connections` lists the newest pairs first.
 
 Identity autoscope is only the initial device view, the same way the UI starts. Device tools take `scope`: `mine` or `all`. When autoscope is `user` or `groups`, the default is `mine` and results match that filter. `scope=all` clears it and returns every device in the permitted tailnets. `list_tailnets` and `stats_overview` stay tailnet-wide, matching the REST routes.
 

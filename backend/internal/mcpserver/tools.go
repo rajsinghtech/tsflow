@@ -76,7 +76,7 @@ type deviceIn struct {
 	Start        string   `json:"start,omitempty" jsonschema:"Window start. RFC3339 such as 2026-01-02T15:04:05Z (a time without a zone is UTC), or relative to now such as now-2h, 2h ago, last 24h, or 7d. Defaults to one hour before end."`
 	End          string   `json:"end,omitempty" jsonschema:"Window end, in the same forms as start (now, now-1h, RFC3339). Defaults to now. Future times are clamped to now. The window cannot exceed 7 days."`
 	TrafficTypes []string `json:"trafficTypes,omitempty" jsonschema:"Traffic types to include: virtual, subnet, exit, physical. Omitted means virtual, subnet, and exit. The TSFlow UI shows virtual and subnet by default, so pass [virtual, subnet] to match its numbers. Physical transport is excluded unless this list contains physical. DERP relays are labeled DERP relay."`
-	Device       string   `json:"device" jsonschema:"Device id, hostname, name, or IP address."`
+	Device       string   `json:"device" jsonschema:"Device id, hostname, name, or IP address. With scope=all, also an address or node id seen only in flows, such as a subnet host."`
 	Scope        string   `json:"scope,omitempty" jsonschema:"Device view. mine applies the viewer's identity autoscope and is the default when autoscope is user or groups. all clears that filter and returns every device in the permitted tailnets. A tailnet outside the allowlist is still denied."`
 	Limit        int      `json:"limit,omitempty" jsonschema:"Maximum peers. Defaults to 20 and is clamped to 100."`
 	Offset       int      `json:"offset,omitempty" jsonschema:"Peers to skip. Defaults to 0 and cannot exceed 1000."`
@@ -87,7 +87,7 @@ type timelineIn struct {
 	Start        string   `json:"start,omitempty" jsonschema:"Window start. RFC3339 such as 2026-01-02T15:04:05Z (a time without a zone is UTC), or relative to now such as now-2h, 2h ago, last 24h, or 7d. Defaults to one hour before end."`
 	End          string   `json:"end,omitempty" jsonschema:"Window end, in the same forms as start (now, now-1h, RFC3339). Defaults to now. Future times are clamped to now. The window cannot exceed 7 days."`
 	TrafficTypes []string `json:"trafficTypes,omitempty" jsonschema:"Traffic types to split by: virtual, subnet, exit, physical. Omitted means virtual, subnet, and exit. The TSFlow UI shows virtual and subnet by default. Physical is omitted unless this list contains physical."`
-	Device       string   `json:"device" jsonschema:"Device id, hostname, name, or IP address."`
+	Device       string   `json:"device" jsonschema:"Device id, hostname, name, or IP address. With scope=all, also an address or node id seen only in flows, such as a subnet host."`
 	Scope        string   `json:"scope,omitempty" jsonschema:"Device view. mine applies the viewer's identity autoscope and is the default when autoscope is user or groups. all clears that filter and returns every device in the permitted tailnets. A tailnet outside the allowlist is still denied."`
 }
 
@@ -213,6 +213,8 @@ type flowOut struct {
 	FlowCount   int64         `json:"flowCount"`
 	Protocols   []protocolOut `json:"protocols,omitempty"`
 	Ports       []portOut     `json:"ports,omitempty"`
+
+	PortsTruncated bool `json:"portsTruncated,omitempty" jsonschema:"True when ports leaves some ports out. Only the 20 busiest ports per pair are kept, so a missing port may still have carried traffic."`
 }
 
 type flowsOut struct {
@@ -268,6 +270,8 @@ type timelineOut struct {
 	Truncated    bool             `json:"truncated,omitempty"`
 	Scope        string           `json:"scope"`
 	Buckets      []timelineBucket `json:"buckets"`
+
+	BucketSeconds int64 `json:"bucketSeconds" jsonschema:"Length of each bucket in seconds: 60 for windows up to 2 hours, otherwise 3600."`
 }
 
 type newPairOut struct {
@@ -275,6 +279,12 @@ type newPairOut struct {
 	SrcName   string `json:"srcName"`
 	DstNodeID string `json:"dstNodeId"`
 	DstName   string `json:"dstName"`
+
+	TxBytes    int64     `json:"txBytes"`
+	RxBytes    int64     `json:"rxBytes"`
+	TotalBytes int64     `json:"totalBytes"`
+	FlowCount  int64     `json:"flowCount"`
+	FirstSeen  time.Time `json:"firstSeen" jsonschema:"First minute in the window with traffic between the pair."`
 }
 
 type newConnectionsOut struct {
@@ -293,6 +303,7 @@ type newConnectionsOut struct {
 	HasMore          bool         `json:"hasMore"`
 	Scope            string       `json:"scope"`
 	Pairs            []newPairOut `json:"pairs"`
+	Truncated        bool         `json:"truncated,omitempty"`
 }
 
 type overviewBucket struct {
@@ -372,7 +383,7 @@ func (s *Service) addTools(server *mcp.Server, v Viewer) {
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "flows_between",
-		Description: "Summarize stored traffic between two endpoints, each a device id, hostname, name, IP, or CIDR. Returns bytes, flow counts, protocols, and destination ports for both directions. Physical transport is excluded unless requested. scope defaults to the viewer's autoscope; scope=all allows any device in a permitted tailnet.",
+		Description: "Summarize stored traffic between two endpoints, each a device id, hostname, name, IP, or CIDR. Returns bytes, flow counts, protocols, and destination ports for both directions. portsTruncated marks a flow whose port list is incomplete. An unknown hostname is an error. Physical transport is excluded unless requested. scope defaults to the viewer's autoscope; scope=all allows any device in a permitted tailnet.",
 		InputSchema: flowsBetweenInSchema,
 		Annotations: readOnly("Flows between endpoints"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in flowsBetweenIn) (*mcp.CallToolResult, flowsOut, error) {
@@ -381,7 +392,7 @@ func (s *Service) addTools(server *mcp.Server, v Viewer) {
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "device_peers",
-		Description: "List the busiest peers of one device over a window, using stored rollups. Physical transport is excluded unless trafficTypes includes physical. scope defaults to the viewer's autoscope and omits other devices; scope=all clears that filter.",
+		Description: "List the busiest peers of one device over a window, using stored rollups. device can also be a subnet or other address returned by top_talkers. Physical transport is excluded unless trafficTypes includes physical. scope defaults to the viewer's autoscope and omits other devices; scope=all clears that filter.",
 		InputSchema: deviceInSchema,
 		Annotations: readOnly("Device peers"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deviceIn) (*mcp.CallToolResult, peersOut, error) {
@@ -390,7 +401,7 @@ func (s *Service) addTools(server *mcp.Server, v Viewer) {
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "device_timeline",
-		Description: "Bytes over time for one device, split by traffic type. The default series are virtual, subnet, and exit. Physical transport is included only when requested. scope defaults to the viewer's autoscope; scope=all selects any device in a permitted tailnet. Buckets are capped so the result stays small.",
+		Description: "Bytes over time for one device, or an address seen only in flows, split by traffic type. The default series are virtual, subnet, and exit. Physical transport is included only when requested. scope defaults to the viewer's autoscope; scope=all selects any device in a permitted tailnet. Buckets are one minute for windows up to 2 hours and one hour beyond that.",
 		InputSchema: timelineInSchema,
 		Annotations: readOnly("Device timeline"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in timelineIn) (*mcp.CallToolResult, timelineOut, error) {
@@ -399,7 +410,7 @@ func (s *Service) addTools(server *mcp.Server, v Viewer) {
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "new_connections",
-		Description: "List pairs first seen in the window: present in the window and absent from the preceding lookback. A device talking to itself is left out. Physical pairs are excluded unless requested. DERP relays are labeled DERP relay. scope defaults to the viewer's autoscope; scope=all includes every pair in the permitted tailnet. Results come from stored rollups. lookbackComplete is false when stored data starts after the lookback begins, so a pair listed as new may simply predate the data. Pairs are unordered: src and dst are sorted by node id, not who started the connection.",
+		Description: "List pairs first seen in the window: present in the window and absent from the preceding lookback. Each pair has its bytes, flow count and firstSeen time; newest first, then busiest. A device talking to itself is left out. Physical pairs are excluded unless requested. DERP relays are labeled DERP relay. scope defaults to the viewer's autoscope; scope=all includes every pair in the permitted tailnet. Results come from stored rollups. lookbackComplete is false when stored data starts after the lookback begins, so a pair listed as new may simply predate the data. Pairs are unordered: src and dst are sorted by node id, not who started the connection.",
 		InputSchema: newConnectionsInSchema,
 		Annotations: readOnly("New connections"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in newConnectionsIn) (*mcp.CallToolResult, newConnectionsOut, error) {

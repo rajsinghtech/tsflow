@@ -516,6 +516,12 @@ func (s *SQLiteStore) GetNodeBandwidth(ctx context.Context, tailnetID string, st
 // GetNodeBandwidthByTrafficTypes is GetNodeBandwidth limited to the requested
 // traffic types. An empty list keeps the default, which omits physical.
 func (s *SQLiteStore) GetNodeBandwidthByTrafficTypes(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string) ([]BandwidthBucket, error) {
+	return s.GetNodeBandwidthBucketed(ctx, tailnetID, start, end, nodeID, trafficTypes, 0)
+}
+
+// GetNodeBandwidthBucketed is GetNodeBandwidthByTrafficTypes grouped by
+// bucketSeconds. Zero picks the size from the window length.
+func (s *SQLiteStore) GetNodeBandwidthBucketed(ctx context.Context, tailnetID string, start, end time.Time, nodeID string, trafficTypes []string, bucketSeconds int64) ([]BandwidthBucket, error) {
 	if err := checkTailnetID(tailnetID); err != nil {
 		return nil, err
 	}
@@ -528,7 +534,10 @@ func (s *SQLiteStore) GetNodeBandwidthByTrafficTypes(ctx context.Context, tailne
 	// Derive node bandwidth from normalized node_pairs rather than the legacy
 	// bandwidth_by_node table. This keeps historical self-flows from appearing
 	// as both TX and RX after the self-flow accounting fix.
-	bs := resolveBucketSize(endUnix - startUnix)
+	bs := bucketSeconds
+	if bs <= 0 {
+		bs = resolveBucketSize(endUnix - startUnix)
+	}
 	plan, err := s.hourPlan(ctx, s.db, tailnetID, startUnix, endUnix, bs)
 	if err != nil {
 		return nil, err
