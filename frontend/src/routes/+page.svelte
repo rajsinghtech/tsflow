@@ -17,7 +17,10 @@
 	import { uiStore } from '#lib/stores/ui-store';
 	import { dataSourceStore } from '#lib/stores/data-source-store';
 	import { viewerReady, viewerStore, whenViewerReady } from '#lib/stores/viewer-store';
-	import { landingTarget, readLastTab, rememberTab } from '#lib/analytics/landing';
+	import { landingTarget, readLastTab, rememberTab, resolveLanding } from '#lib/analytics/landing';
+	import { viewerOwnsDevices } from '#lib/stores/landing-store';
+	import { flowsDisabled } from '#lib/stores/flows-off';
+	import FlowsOff from '#lib/components/timeline/FlowsOff.svelte';
 	import {
 		COMPACT_QUERY,
 		detailsSheet,
@@ -28,17 +31,28 @@
 
 	let isBootstrapping = $state(true);
 
-	$effect(() => {
-		if (!$viewerReady) return;
-		const target = landingTarget({
-			login: $viewerStore?.login,
+	function landingInput() {
+		return {
+			login: get(viewerStore)?.login,
 			pathname: page.url.pathname,
 			search: page.url.search,
 			stored: readLastTab()
+		};
+	}
+
+	$effect(() => {
+		if (!$viewerReady) return;
+		const input = { ...landingInput(), login: $viewerStore?.login };
+		if (!landingTarget(input)) return;
+		let stale = false;
+		void resolveLanding(input, viewerOwnsDevices).then((target) => {
+			if (stale || !target || target === page.url.pathname) return;
+			rememberTab(target);
+			void goto(target);
 		});
-		if (!target || target === page.url.pathname) return;
-		rememberTab(target);
-		void goto(target);
+		return () => {
+			stale = true;
+		};
 	});
 
 	onMount(() => {
@@ -53,12 +67,8 @@
 			]);
 			if (cancelled) return;
 			// A signed-in viewer landing on / is sent to Me. Do not load the graph first.
-			const redirect = landingTarget({
-				login: get(viewerStore)?.login,
-				pathname: page.url.pathname,
-				search: page.url.search,
-				stored: readLastTab()
-			});
+			const redirect = await resolveLanding(landingInput(), viewerOwnsDevices);
+			if (cancelled) return;
 			if (redirect && redirect !== page.url.pathname) return;
 
 			startAutoRefresh();
@@ -245,7 +255,7 @@
 	<!-- Main Content Area -->
 	<div class="relative flex flex-1 overflow-hidden">
 		<!-- Desktop Filter Sidebar (lg+) -->
-		{#if $uiStore.showFilterPanel}
+		{#if $uiStore.showFilterPanel && !$flowsDisabled}
 			<aside class="hidden w-64 shrink-0 overflow-y-auto border-r border-border bg-card lg:block">
 				<FilterPanel />
 			</aside>
@@ -275,7 +285,9 @@
 		<!-- Graph Area -->
 		<main id="main-content" class="relative flex flex-1 flex-col overflow-hidden" bind:this={mainEl}>
 			<!-- Loading State -->
-			{#if isBootstrapping || ($uiStore.isLoading && $filteredNodes.length === 0)}
+			{#if $flowsDisabled}
+				<FlowsOff />
+			{:else if isBootstrapping || ($uiStore.isLoading && $filteredNodes.length === 0)}
 				<div class="flex flex-1 flex-col items-center justify-center gap-4">
 					<Loader2 class="h-8 w-8 animate-spin text-primary" />
 					<p class="text-muted-foreground">Loading network data...</p>
@@ -332,7 +344,9 @@
 				</div>
 			{/if}
 
-			{#if compact}
+			{#if $flowsDisabled}
+				<!-- No flows, so no details panel. -->
+			{:else if compact}
 				{#if !isBootstrapping}
 					{#if $detailsSheet}
 						<section

@@ -7,6 +7,8 @@
 	import { viewerReady } from '#lib/stores/viewer-store';
 	import { Loader2 } from 'lucide-svelte';
 	import Header from '#lib/components/layout/Header.svelte';
+	import FlowsOff from '#lib/components/timeline/FlowsOff.svelte';
+	import { flowsDisabled } from '#lib/stores/flows-off';
 	import DeviceTimeline from '#lib/components/charts/DeviceTimeline.svelte';
 	import { dataSourceStore, filterStore, queryTimeWindow, viewerStore } from '#lib/stores';
 	import { pageRefresh } from '#lib/stores/live-mode';
@@ -128,7 +130,9 @@
 			</div>
 		</div>
 
-		{#if loading && devices.length === 0}
+		{#if $flowsDisabled}
+			<div class="flex py-16"><FlowsOff /></div>
+		{:else if loading && devices.length === 0}
 			<div class="flex justify-center py-16 text-muted-foreground">
 				<Loader2 class="h-5 w-5 animate-spin" />
 			</div>

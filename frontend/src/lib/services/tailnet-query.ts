@@ -10,6 +10,8 @@ export interface TailnetPollerStatus {
 	lastPollTime?: string;
 	pollErrors?: number;
 	lastError?: string;
+	// flowBackend is off for a tailnet that collects no flow logs.
+	flowBackend?: string;
 }
 
 export interface TailnetInfo {
@@ -30,6 +32,20 @@ export function tailnetSubtitle(tailnet: Pick<TailnetInfo, 'id' | 'displayName' 
 	if (name && name !== tailnet.displayName) parts.push(name);
 	if (tailnet.id !== tailnet.displayName && tailnet.id !== name) parts.push(tailnet.id);
 	return parts.join(' · ');
+}
+
+// Tailscale's opaque tailnet ids, such as T1234abcd11CNTRL.
+const OPAQUE_TAILNET = /^T[A-Za-z0-9]+CNTRL$/;
+
+// readableTailnetLabel swaps an opaque tailnet id for the id the operator
+// chose, when that id says more. Any other label is kept.
+export function readableTailnetLabel(id: string, label: string): string {
+	if (!OPAQUE_TAILNET.test(label) || !id || id === 'default' || OPAQUE_TAILNET.test(id)) return label;
+	return id;
+}
+
+export function flowsOff(tailnet: Pick<TailnetInfo, 'poller'> | null | undefined): boolean {
+	return tailnet?.poller?.flowBackend === 'off';
 }
 
 export function setTailnetLoader(fn: () => Promise<void>) {
@@ -76,6 +92,14 @@ export function chooseTailnet(list: TailnetInfo[], requested: string | null): st
 	if (requested && list.some((tailnet) => tailnet.id === requested)) return requested;
 	if (list.some((tailnet) => tailnet.id === 'default')) return 'default';
 	return list[0]?.id ?? null;
+}
+
+// unknownTailnet is the requested id when the list has no such tailnet, so
+// the page can say it fell back to another one. An empty list (no list
+// endpoint, or a failed lookup) can't tell, so it reports nothing.
+export function unknownTailnet(list: TailnetInfo[], requested: string | null): string | null {
+	if (!requested || list.length === 0) return null;
+	return list.some((tailnet) => tailnet.id === requested) ? null : requested;
 }
 
 export function searchWithTailnet(currentSearch: string, id: string | null): string {

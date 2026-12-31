@@ -20,6 +20,10 @@ const (
 	FlowBackendAPI = "api"
 	FlowBackendS3  = "s3"
 	FlowBackendGCS = "gcs"
+	// FlowBackendOff collects no flow logs for one tailnet entry, such as an
+	// audit-only tailnet whose plan has no flow logging. Only the tailnets
+	// file accepts it.
+	FlowBackendOff = "off"
 
 	// ObjectStoreAuthStatic is access key plus secret. ObjectStoreAuthAWSDefault
 	// is the AWS SDK default credential chain. ObjectStoreAuthGCSADC is reserved
