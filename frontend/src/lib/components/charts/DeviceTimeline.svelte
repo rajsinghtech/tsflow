@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { page } from '$app/state';
 	import { Loader2 } from 'lucide-svelte';
 	import { queryTimeWindow } from '#lib/stores/data-source-store';
 	import { filterStore } from '#lib/stores/filter-store';
 	import { uiStore } from '#lib/stores/ui-store';
-	import { filteredNodes } from '#lib/stores/network-store';
+	import { filteredNodes, processedNetwork, records, services } from '#lib/stores/network-store';
+	import { storedNodeId } from '#lib/utils/investigation-url';
 	import { tailscaleService } from '#lib/services';
 	import { columnGap, selectedDeviceId, timelineColumns, type TimelineColumn } from '#lib/analytics/device-timeline';
 	import { formatBytes } from '#lib/utils';
@@ -32,9 +32,16 @@
 	let loadToken = 0;
 	let loadedDevice = '';
 
-	const deviceId = $derived(
-		nodeId ?? selectedDeviceId(page.url.searchParams.get('device'), $uiStore.selectedNodeId, $filteredNodes)
-	);
+	// A ?device= link arrives as the selection, restored by the Traffic page.
+	// The lookup ignores filters, so a hidden selection keeps its stored id.
+	const deviceId = $derived.by(() => {
+		if (nodeId) return nodeId;
+		const selected = $uiStore.selectedNodeId;
+		if (!selected) return null;
+		const known = $filteredNodes.some((node) => node.id === selected) ? $filteredNodes : $processedNetwork.nodes;
+		const id = selectedDeviceId(null, selected, known) ?? selected;
+		return storedNodeId(id, { services: $services, records: $records });
+	});
 
 	const maxTotal = $derived(columns.reduce((max, column) => Math.max(max, column.total), 0));
 

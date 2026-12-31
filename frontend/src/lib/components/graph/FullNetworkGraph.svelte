@@ -13,8 +13,7 @@
 	} from '@xyflow/svelte';
 	import '@xyflow/svelte/dist/style.css';
 	import { uiStore, themeStore, searchMatchedNodeIds } from '#lib/stores';
-	import { hasSelection } from '#lib/stores/ui-store';
-	import { highlightedEdgeIds } from '#lib/stores/selection-highlight';
+	import { highlightedEdgeIds, selectionOnGraph as hasSelection } from '#lib/stores/selection-highlight';
 	import { applyElkLayout, type LayoutMemory } from '#lib/utils/elk-layout';
 	import { refitAfterLayout } from '#lib/graph/layout-reuse';
 	import { edgeStyle as getEdgeStyle, toFlowElements } from '#lib/graph/full-graph';

@@ -35,6 +35,9 @@ export interface TrafficEntry {
 	// Set on the reverse row an aggregated pair adds for the graph when the
 	// forward row already carries both directions. The log table skips it.
 	mirror?: boolean;
+	// Ports seen only in the reverse direction of a pair whose mirror row the
+	// log table skips. Search reads them; the graph does not.
+	peerPorts?: PortStat[];
 }
 
 export interface DirectionalTrafficMetadata {

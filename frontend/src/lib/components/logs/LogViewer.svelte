@@ -7,6 +7,7 @@
 	import { storedRangeLabel } from '#lib/components/timeline/range-coverage';
 	import { loadTimeZone } from '#lib/components/timeline/time-range-url';
 	
+	import { parsePortQuery } from '#lib/utils/search-query';
 	import { hasDeviceScope } from '#lib/utils/device-scope';
 	import { ariaSort } from './log-sort';
 	import { MAX_VISIBLE_ROWS, filterRows, flattenLogs, nodeKeys, rowCountLabel, sortRows, summarizeRows, type LogRow, type SortField } from './log-rows';
@@ -119,10 +120,12 @@
 		const selectedNodeId = $uiStore.selectedNodeId;
 		const selectedEdgeId = $uiStore.selectedEdgeId;
 		const trafficTypes = $debouncedFilterStore.trafficTypes;
+		// The graph drops other connections under a port search, selection or not.
+		const ports = parsePortQuery($debouncedFilterStore.search);
 
 		if (selectedNodeId) {
 			const node = findNode(selectedNodeId);
-			return node ? filterRows(allRows, { trafficTypes, touching: nodeKeys([node]) }) : [];
+			return node ? filterRows(allRows, { trafficTypes, ports, touching: nodeKeys([node]) }) : [];
 		}
 
 		if (selectedEdgeId) {
@@ -136,12 +139,13 @@
 			};
 			return filterRows(allRows, {
 				trafficTypes,
+				ports,
 				between: { source: endpoint(edge.source, edge.originalSource), target: endpoint(edge.target, edge.originalTarget) }
 			});
 		}
 
 		if ($debouncedFilterStore.search.trim() || hasDeviceScope($debouncedFilterStore.deviceScope)) {
-			return filterRows(allRows, { trafficTypes, touching: nodeKeys($primaryMatchedNodes) });
+			return filterRows(allRows, { trafficTypes, ports, touching: nodeKeys($primaryMatchedNodes) });
 		}
 
 		return filterRows(allRows, { trafficTypes });

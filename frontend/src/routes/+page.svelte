@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { get } from 'svelte/store';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -15,6 +15,7 @@
 	import EmptyRange from '#lib/components/timeline/EmptyRange.svelte';
 	import { loadNetworkData, retryLoadNetworkData, retryCount, retryingIn, startAutoRefresh, stopAutoRefresh, filteredNodes, filteredEdges, networkLogs } from '#lib/stores/network-store';
 	import { uiStore } from '#lib/stores/ui-store';
+	import { followNavigation, restoreInvestigation, startInvestigationSync } from '#lib/stores/investigation-sync';
 	import { dataSourceStore } from '#lib/stores/data-source-store';
 	import { viewerReady, viewerStore, whenViewerReady } from '#lib/stores/viewer-store';
 	import { landingTarget, readLastTab, rememberTab, resolveLanding } from '#lib/analytics/landing';
@@ -55,8 +56,20 @@
 		};
 	});
 
+	restoreInvestigation(window.location.search);
+
+	// page.url moves only on real navigations, not on the shallow writes above.
+	let followed = page.url.href;
+	$effect(() => {
+		const href = page.url.href;
+		if (href === followed) return;
+		followed = href;
+		if (window.location.pathname === '/') untrack(() => followNavigation(window.location.search));
+	});
+
 	onMount(() => {
 		let cancelled = false;
+		let stopSync: (() => void) | null = null;
 
 		async function bootstrap() {
 			isBootstrapping = true;
@@ -76,6 +89,7 @@
 			await loadNetworkData();
 			if (!cancelled) {
 				isBootstrapping = false;
+				stopSync = startInvestigationSync();
 			}
 		}
 
@@ -83,6 +97,7 @@
 
 		return () => {
 			cancelled = true;
+			stopSync?.();
 			isBootstrapping = false;
 			stopAutoRefresh();
 		};
@@ -216,7 +231,7 @@
 		{ key: 't ←/→', desc: 'Shift the time range' },
 		{ key: 't − / t z', desc: 'Zoom the range out' },
 		{ key: 't +', desc: 'Zoom the range in' },
-		{ key: 't c', desc: 'Copy a link to this range' },
+		{ key: 't c', desc: 'Copy a link to this view' },
 		{ key: 'F', desc: 'Toggle filters' },
 		{ key: 'L', desc: 'Toggle log viewer' },
 		{ key: 'Esc', desc: 'Clear selection' },
