@@ -312,6 +312,10 @@ func upsertNodePairsTx(ctx context.Context, tx *sql.Tx, tailnetID string, aggreg
 		merged = append(merged, rows[i])
 	}
 	rows = merged
+	ahead, err := aheadHourSet(ctx, tx, tailnetID, rows[0].bucket, rows[len(rows)-1].bucket)
+	if err != nil {
+		return err
+	}
 
 	var selectStmt, updateStmt *sql.Stmt
 	defer func() {
@@ -402,7 +406,7 @@ func upsertNodePairsTx(ctx context.Context, tx *sql.Tx, tailnetID string, aggreg
 			// A minute that is already inside the rollup has to take the same
 			// delta. The row is the source of truth either way; this keeps the
 			// hour equal to the sum of its minutes.
-			if bucket <= mark {
+			if bucket <= mark || ahead[floorHour(bucket)] {
 				touches.add(bucket)
 				deltas = append(deltas, hourDelta{
 					bucket: bucket,

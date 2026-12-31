@@ -610,6 +610,7 @@ func (p *Poller) pollObjectStore(ctx context.Context, start, end time.Time) erro
 				st.cursor = lastProcessed.UTC().Truncate(time.Second)
 			}
 		})
+		p.rollHoursAhead(ctx, end)
 	}
 	// Objects committed before a later object failed are still ingested.
 	// Count them, or the status undercounts after any partial failure.

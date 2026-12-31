@@ -290,6 +290,9 @@ type IngestStore interface {
 	MarkObjectMetadataHydrated(ctx context.Context, tailnetID string, key string, nodeIDs []string) error
 	UpsertNodeMetadata(ctx context.Context, tailnetID string, nodes []NodeMetadata) error
 	UpdatePollState(ctx context.Context, tailnetID string, lastPollEnd time.Time) error
+	// RollHoursAhead rolls up whole hours in [from, until) that lie after
+	// the poll cursor, for data ingested ahead of a backlog.
+	RollHoursAhead(ctx context.Context, tailnetID string, from, until time.Time)
 }
 
 // ReadStore is everything the API, the UI handlers, the MCP server and the metrics
