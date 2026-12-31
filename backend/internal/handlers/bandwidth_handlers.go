@@ -47,7 +47,7 @@ func (h *Handlers) GetBandwidthAggregated(c *gin.Context) {
 	}
 
 	// If nodeId looks like an IP address, resolve it to a device ID via the device cache.
-	// The bandwidth tables store data keyed by device ID (e.g. "7911952361817638"),
+	// The bandwidth tables store data keyed by device ID (e.g. "1000000000000001"),
 	// but the frontend may send an IP for VIP/service nodes that lack a device object.
 	if nodeID != "" && net.ParseIP(nodeID) != nil && tn.poller != nil {
 		resolved := tn.poller.GetDeviceCache().ResolveIP(nodeID)

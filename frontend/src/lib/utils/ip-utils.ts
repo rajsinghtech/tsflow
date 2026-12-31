@@ -48,7 +48,7 @@ export function extractPort(address: string): number | null {
 		return null;
 	}
 
-	// Handle IPv4 addresses like 100.72.184.20:53221
+	// Handle IPv4 addresses like 100.64.0.10:50000
 	if (address.includes(':')) {
 		const portStr = address.slice(address.lastIndexOf(':') + 1);
 		return parsePort(portStr);
