@@ -864,7 +864,10 @@ func (s *SQLiteStore) queryTrafficStatsFromNodePairs(ctx context.Context, tailne
 		if err != nil {
 			return nil, err
 		}
-		plan := combineHourPlans(ranges, mark, true).aboveFloor(floor)
+		plan, err := planAheadHours(ctx, tx, tailnetID, mark, combineHourPlans(ranges, mark, true).aboveFloor(floor))
+		if err != nil {
+			return nil, err
+		}
 		if plan.useHours() {
 			plan.legacy, err = readHourLegacy(ctx, tx, tailnetID)
 			if err != nil {

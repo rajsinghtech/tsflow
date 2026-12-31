@@ -108,7 +108,7 @@ func (s *SQLiteStore) readNodePairAggregates(ctx context.Context, tailnetID stri
 	if err != nil {
 		return nil, err
 	}
-	closedHourRanges, openHours := splitClosedHours(plan.hours, plan.mark)
+	closedHourRanges, openHours := plan.splitHours()
 	closedHours, err := listRolledHours(ctx, tx, tailnetID, closedHourRanges)
 	if err != nil {
 		return nil, err

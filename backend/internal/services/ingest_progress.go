@@ -50,6 +50,7 @@ type ingestState struct {
 	cursor  time.Time
 	pending int
 	gap     *TimeSpan
+	span    time.Duration // time one object covers
 	// through is when the source was last examined up to. A tail after it
 	// longer than the allowed lag is unfilled too.
 	through time.Time
@@ -228,6 +229,7 @@ func (b *objectBacklog) finish() {
 
 func (b *objectBacklog) publish(st *ingestState) {
 	st.pending = len(b.reported)
+	st.span = b.span
 	if len(b.reported) == 0 {
 		st.gap = nil
 		return
@@ -244,4 +246,18 @@ func (b *objectBacklog) publish(st *ingestState) {
 	}
 	// An object's name can mark either end of the time its flows cover.
 	st.gap = &TimeSpan{Start: first.Add(-b.span).UTC(), End: last.Add(b.span).UTC()}
+}
+
+// rollHoursAhead rolls up the filled hours after the objects a poll left
+// pending. The cursor stays before those objects, so the usual rollup does
+// not reach these hours until the backlog is done.
+func (p *Poller) rollHoursAhead(ctx context.Context, end time.Time) {
+	p.mu.RLock()
+	gap, span := p.ingest.gap, p.ingest.span
+	p.mu.RUnlock()
+	if gap == nil {
+		return
+	}
+	// The next object to arrive may still hold flows from just before end.
+	p.store.RollHoursAhead(ctx, p.tailnetIDOrDefault(), gap.End, end.Add(-span))
 }

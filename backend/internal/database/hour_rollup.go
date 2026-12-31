@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -23,6 +24,9 @@ const (
 type hourPlan struct {
 	minutes [][2]int64
 	hours   [][2]int64
+	// ahead is the part of hours that lies after mark. See
+	// hour_rollup_ahead.go.
+	ahead [][2]int64
 	// legacy is true when a rolled minute still needs the protocol-list
 	// fallback. Derived stats then read those minute rows for protocol bytes
 	// and leave the integer totals on the hourly rows.
@@ -136,6 +140,9 @@ func (s *SQLiteStore) hourPlanWith(ctx context.Context, q queryRower, tailnetID 
 	}
 	plan := planner(start, end, mark).aboveFloor(floor)
 	plan.mark = mark
+	if plan, err = planAheadHours(ctx, q, tailnetID, mark, plan); err != nil {
+		return hourPlan{}, err
+	}
 	if !plan.useHours() {
 		return plan, nil
 	}
@@ -230,7 +237,7 @@ func (s *SQLiteStore) ensureHourRollupSchema(ctx context.Context) error {
 			return fmt.Errorf("failed to create node_pair_hours index: %w", err)
 		}
 	}
-	return nil
+	return s.ensureAheadRollupSchema(ctx)
 }
 
 func readHourMark(ctx context.Context, q queryRower, tailnetID string) (int64, error) {
@@ -331,7 +338,11 @@ func (s *SQLiteStore) backfillHourRollups(ctx context.Context) error {
 	}
 	closedThrough := floorMinute(time.Now().UTC().Unix())
 	for _, tailnetID := range tailnets {
-		if err := s.backfillHourRollupTailnet(ctx, tailnetID, closedThrough); err != nil {
+		limit, err := s.startupRollupLimit(ctx, tailnetID, closedThrough)
+		if err != nil {
+			return err
+		}
+		if err := s.backfillHourRollupTailnet(ctx, tailnetID, limit); err != nil {
 			return err
 		}
 	}
@@ -351,12 +362,12 @@ func (s *SQLiteStore) backfillHourRollupTailnet(ctx context.Context, tailnetID s
 		if err != nil {
 			return fmt.Errorf("failed to begin hourly rollup backfill: %w", err)
 		}
-		n, done, err := rollNextHourChunk(ctx, tx, tailnetID, closedThrough)
+		n, done, closed, err := rollNextHourChunkCached(ctx, tx, tailnetID, closedThrough)
 		if err != nil {
 			tx.Rollback()
 			return err
 		}
-		if err := s.commitWrite(tx, tailnetID); err != nil {
+		if err := s.commitWriteTouching(tx, tailnetID, closed); err != nil {
 			return fmt.Errorf("failed to commit hourly rollup backfill: %w", err)
 		}
 		wrote += n
@@ -426,11 +437,11 @@ func (s *SQLiteStore) rollOneChunk(ctx context.Context, tailnetID string, closed
 		return 0, false, fmt.Errorf("failed to begin hourly rollup: %w", err)
 	}
 	defer tx.Rollback()
-	n, done, err := rollNextHourChunk(ctx, tx, tailnetID, closedThrough)
+	n, done, closed, err := rollNextHourChunkCached(ctx, tx, tailnetID, closedThrough)
 	if err != nil {
 		return 0, false, err
 	}
-	if err := s.commitWrite(tx, tailnetID); err != nil {
+	if err := s.commitWriteTouching(tx, tailnetID, closed); err != nil {
 		return 0, false, fmt.Errorf("failed to commit hourly rollup: %w", err)
 	}
 	return n, done, nil
@@ -460,6 +471,9 @@ func rollNextHourChunk(ctx context.Context, tx *sql.Tx, tailnetID string, closed
 		if mark < 0 {
 			return 0, true, nil
 		}
+		if err := forgetAheadHours(ctx, tx, tailnetID, math.MinInt64, closedThrough); err != nil {
+			return 0, false, err
+		}
 		if err := setHourMark(ctx, tx, tailnetID, closedThrough-minuteSeconds); err != nil {
 			return 0, false, err
 		}
@@ -467,6 +481,13 @@ func rollNextHourChunk(ctx context.Context, tx *sql.Tx, tailnetID string, closed
 	}
 	hour := (next.Int64 / hourSeconds) * hourSeconds
 	chunkEnd := hour + hourSeconds
+	if adopted, stop, err := adoptAheadHour(ctx, tx, tailnetID, hour, closedThrough); err != nil {
+		return 0, false, err
+	} else if stop {
+		return 0, true, nil
+	} else if adopted {
+		return 0, chunkEnd >= closedThrough, nil
+	}
 	if chunkEnd > closedThrough {
 		chunkEnd = closedThrough
 	}

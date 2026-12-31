@@ -528,7 +528,7 @@ func (s *SQLiteStore) backfillProtocolBytesTailnet(ctx context.Context, tailnetI
 			return err
 		}
 	}
-	if err := s.markProtocolBackfill(ctx, tx, tailnetID, maxBucket.Int64); err != nil {
+	if err := s.markProtocolBackfillKeepingAhead(ctx, tx, tailnetID, maxBucket.Int64); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

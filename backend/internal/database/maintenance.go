@@ -409,6 +409,10 @@ func (s *SQLiteStore) Cleanup(ctx context.Context, tailnetID string, retention t
 	}
 	defer tx.Rollback()
 
+	// The cache invalidation after this commit covers these hours.
+	if _, err := dropAheadHours(ctx, tx, tailnetID, cutoff); err != nil {
+		return 0, err
+	}
 	// Anything the slices left behind (rows in the small tables, or rows
 	// written while the slices ran).
 	for _, table := range []string{"node_pairs", "bandwidth", "bandwidth_by_node", "traffic_stats"} {
@@ -502,6 +506,11 @@ func (s *SQLiteStore) cleanupSlice(ctx context.Context, tailnetID string, cutoff
 	if upTo > cutoff {
 		upTo = cutoff
 	}
+	dropped, err := dropAheadHours(ctx, tx, tailnetID, upTo)
+	if err != nil {
+		return 0, false, err
+	}
+	defer s.hourCache.invalidate(tailnetID, dropped)
 	var total int64
 	for _, table := range []string{"node_pairs", "bandwidth", "bandwidth_by_node", "traffic_stats"} {
 		result, err := tx.ExecContext(ctx,

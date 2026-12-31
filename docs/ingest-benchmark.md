@@ -36,6 +36,14 @@ aggregation. A run needs about 10 GB of disk and 2 GB of memory.
 - Hourly rollups only run for complete hours, each hour in its own
   transaction after the data commit. They used to re-read and rewrite the
   current hour on every poll.
+- While an object-store backlog replays, whole hours already ingested after
+  the unfilled span are rolled up too and listed in `hour_rollup_ahead`. When
+  the cursor reaches them their rows are kept as they are. Startup rolls an
+  object-store tailnet only up to its cursor.
+- Going back to a build from before `hour_rollup_ahead` needs no manual step.
+  Such a build advances its protocol backfill mark at startup, before it
+  rolls any hour, and a trigger on that write discards the hours rolled
+  ahead. The older build then rolls them once from minute rows.
 - Retention deletes minute data in five-minute slices, one short transaction
   each.
 
