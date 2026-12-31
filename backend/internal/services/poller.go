@@ -92,6 +92,10 @@ type Poller struct {
 	// refresh only writes rows that changed. See persistDeviceIdentities.
 	storedIdentities   map[string]string
 	storedIdentitiesAt time.Time
+
+	// metadataChecked is set once this poller has found no historical node
+	// metadata left to repair. Only the poll goroutine touches it.
+	metadataChecked bool
 }
 
 // NewPoller creates a new background poller
