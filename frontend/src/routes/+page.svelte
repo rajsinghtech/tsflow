@@ -6,6 +6,7 @@
 	import { page } from '$app/state';
 	import { Loader2, AlertCircle, RefreshCw, X, Keyboard, ChevronUp } from 'lucide-svelte';
 	import NetworkGraph from '#lib/components/graph/NetworkGraph.svelte';
+	import GraphDetailGate from '#lib/components/graph/GraphDetailGate.svelte';
 	import FilterPanel from '#lib/components/filters/FilterPanel.svelte';
 	import LogViewer from '#lib/components/logs/LogViewer.svelte';
 	import PortDetails from '#lib/components/logs/PortDetails.svelte';
@@ -409,10 +410,9 @@
 							<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
 								<DeviceTimeline />
 								<BandwidthChart />
-								<PortDetails />
-								<EdgePolicyInfo />
+								<GraphDetailGate><PortDetails /><EdgePolicyInfo /></GraphDetailGate>
 								<div class="border-t border-border" style="height: {Math.max(240, shownSheetHeight - 44)}px">
-									<LogViewer />
+									<GraphDetailGate notice><LogViewer /></GraphDetailGate>
 								</div>
 							</div>
 						</section>
@@ -440,8 +440,7 @@
 			<!-- Bottom Panel: Bandwidth Chart + Port Details + Log Viewer -->
 			{#if $uiStore.showLogViewer && !isBootstrapping}
 				<BandwidthChart />
-				<PortDetails />
-				<EdgePolicyInfo />
+				<GraphDetailGate><PortDetails /><EdgePolicyInfo /></GraphDetailGate>
 
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<!-- Resize Handle - taller touch target on mobile -->
@@ -453,7 +452,7 @@
 					<div class="h-0.5 w-8 rounded-full bg-muted-foreground/50 sm:hidden"></div>
 				</div>
 				<div class="shrink-0 overflow-hidden border-t border-border bg-card" style="height: {logViewerHeight}px">
-					<LogViewer />
+					<GraphDetailGate notice><LogViewer /></GraphDetailGate>
 				</div>
 			{/if}
 			</div>

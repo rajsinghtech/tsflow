@@ -9,6 +9,7 @@
 	
 	import { parsePortQuery } from '#lib/utils/search-query';
 	import { hasDeviceScope } from '#lib/utils/device-scope';
+	import { appliedNarrowing, partialFlows } from '#lib/stores/partial-flows';
 	import { ariaSort } from './log-sort';
 	import { MAX_VISIBLE_ROWS, filterRows, flattenLogs, nodeKeys, portSummary, rowCountLabel, sortRows, summarizeRows, type LogRow, type SortField } from './log-rows';
 
@@ -110,6 +111,9 @@
 	// Every pair in the window, flattened once per data load.
 	const allRows = $derived(flattenLogs($rawLogs, resolveToNodeIP));
 
+	const search = $derived($appliedNarrowing?.search ?? $debouncedFilterStore.search);
+	const scoped = $derived(hasDeviceScope($appliedNarrowing ? $appliedNarrowing.deviceScope : $debouncedFilterStore.deviceScope));
+
 	// Filter each row by selection, search, and traffic type. A selection
 	// wins over the search. Nothing is capped here. Selections are looked up
 	// in the whole graph, because a selected neighbor's rows include
@@ -121,7 +125,7 @@
 		const selectedEdgeId = $uiStore.selectedEdgeId;
 		const trafficTypes = $debouncedFilterStore.trafficTypes;
 		// The graph drops other connections under a port search, selection or not.
-		const ports = parsePortQuery($debouncedFilterStore.search);
+		const ports = parsePortQuery(search);
 
 		if (selectedNodeId) {
 			const node = findNode(selectedNodeId);
@@ -144,7 +148,7 @@
 			});
 		}
 
-		if ($debouncedFilterStore.search.trim() || hasDeviceScope($debouncedFilterStore.deviceScope)) {
+		if (search.trim() || scoped) {
 			return filterRows(allRows, { trafficTypes, ports, touching: nodeKeys($primaryMatchedNodes) });
 		}
 
@@ -232,8 +236,10 @@
 					Showing logs for selected node
 				{:else if $uiStore.selectedEdgeId}
 					Showing logs for selected connection
-				{:else if $debouncedFilterStore.search.trim()}
+				{:else if search.trim()}
 					Showing flows that match your search
+				{:else if scoped}
+					Showing flows of your devices
 				{:else}
 					Showing totals for the window (select a node or edge to filter)
 				{/if}
@@ -258,8 +264,12 @@
 			<!-- In the header so the count stays visible however far the table scrolls. -->
 			{#if entrySummary.count > 0}
 				<div class="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground" data-testid="log-summary">
-					<span>{rowCountLabel(visibleRows.length, entrySummary.count)}{isTruncated ? ' (search to narrow)' : ''}</span>
-					<span class="tabular-nums">{isTruncated ? 'All matching: ' : ''}TX {formatBytes(entrySummary.totalTx)} / RX {formatBytes(entrySummary.totalRx)}</span>
+					{#if $partialFlows}
+						<span title="Select a device or narrow the search to see every flow">{rowCountLabel(visibleRows.length, $partialFlows.total)} (largest only; sorting covers these)</span>
+					{:else}
+						<span>{rowCountLabel(visibleRows.length, entrySummary.count)}{isTruncated ? ' (search to narrow)' : ''}</span>
+					{/if}
+					<span class="tabular-nums">{$partialFlows ? 'Shown: ' : isTruncated ? 'All matching: ' : ''}TX {formatBytes(entrySummary.totalTx)} / RX {formatBytes(entrySummary.totalRx)}</span>
 				</div>
 			{/if}
 		</div>

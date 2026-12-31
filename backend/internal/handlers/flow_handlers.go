@@ -317,6 +317,28 @@ func (h *Handlers) GetStoredFlowLogs(c *gin.Context) {
 	})
 }
 
+// mergedFlow is one node pair in the /api/flow-logs/aggregated response.
+type mergedFlow struct {
+	SrcNodeID       string              `json:"srcNodeId"`
+	DstNodeID       string              `json:"dstNodeId"`
+	SrcDisplayName  string              `json:"srcDisplayName,omitempty"`
+	DstDisplayName  string              `json:"dstDisplayName,omitempty"`
+	TrafficType     string              `json:"trafficType"`
+	TotalTxBytes    int64               `json:"totalTxBytes"`
+	TotalRxBytes    int64               `json:"totalRxBytes"`
+	TotalTxPkts     int64               `json:"totalTxPkts"`
+	TotalRxPkts     int64               `json:"totalRxPkts"`
+	FlowCount       int64               `json:"flowCount"`
+	Protocol        int                 `json:"protocol"`
+	Ports           []database.PortStat `json:"ports,omitempty"`
+	Directional     bool                `json:"directional"`
+	TxProtocolBytes map[int]int64       `json:"txProtocolBytes,omitempty"`
+	RxProtocolBytes map[int]int64       `json:"rxProtocolBytes,omitempty"`
+	TxPorts         []database.PortStat `json:"txPorts,omitempty"`
+	RxPorts         []database.PortStat `json:"rxPorts,omitempty"`
+	protocolBytes   map[int]int64
+}
+
 // GetAggregatedFlowLogs returns pre-aggregated node-to-node traffic
 // This is the scalable endpoint for large networks - uses pre-computed node pairs
 func (h *Handlers) GetAggregatedFlowLogs(c *gin.Context) {
@@ -334,6 +356,15 @@ func (h *Handlers) GetAggregatedFlowLogs(c *gin.Context) {
 	startTime, endTime, err := h.parseStoredRange(c, tn.id)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	graphReq, err := parseGraphRequest(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if graphReq != nil && h.serveCachedGraph(c, tn, graphReq) {
 		return
 	}
 
@@ -388,26 +419,6 @@ func (h *Handlers) GetAggregatedFlowLogs(c *gin.Context) {
 	// Normalize node IDs, add display names, merge duplicates after normalization,
 	// and filter by traffic type
 	type mergeKey struct{ src, dst, ttype string }
-	type mergedFlow struct {
-		SrcNodeID       string              `json:"srcNodeId"`
-		DstNodeID       string              `json:"dstNodeId"`
-		SrcDisplayName  string              `json:"srcDisplayName,omitempty"`
-		DstDisplayName  string              `json:"dstDisplayName,omitempty"`
-		TrafficType     string              `json:"trafficType"`
-		TotalTxBytes    int64               `json:"totalTxBytes"`
-		TotalRxBytes    int64               `json:"totalRxBytes"`
-		TotalTxPkts     int64               `json:"totalTxPkts"`
-		TotalRxPkts     int64               `json:"totalRxPkts"`
-		FlowCount       int64               `json:"flowCount"`
-		Protocol        int                 `json:"protocol"`
-		Ports           []database.PortStat `json:"ports,omitempty"`
-		Directional     bool                `json:"directional"`
-		TxProtocolBytes map[int]int64       `json:"txProtocolBytes,omitempty"`
-		RxProtocolBytes map[int]int64       `json:"rxProtocolBytes,omitempty"`
-		TxPorts         []database.PortStat `json:"txPorts,omitempty"`
-		RxPorts         []database.PortStat `json:"rxPorts,omitempty"`
-		protocolBytes   map[int]int64
-	}
 	merged := make(map[mergeKey]*mergedFlow)
 
 	for _, agg := range aggregates {
@@ -507,16 +518,21 @@ func (h *Handlers) GetAggregatedFlowLogs(c *gin.Context) {
 		return flows[i].TrafficType < flows[j].TrafficType
 	})
 
+	metadata := withHourlyOnly(c, gin.H{
+		"count":      len(flows),
+		"start":      startTime,
+		"end":        endTime,
+		"bucketSize": bucketSize,
+		"source":     source,
+		"truncated":  false,
+	})
+	if graphReq != nil && h.serveGraph(c, tn, graphReq, flows, metadata) {
+		return
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"flows": flows,
-		"metadata": withHourlyOnly(c, gin.H{
-			"count":      len(flows),
-			"start":      startTime,
-			"end":        endTime,
-			"bucketSize": bucketSize,
-			"source":     source,
-			"truncated":  false,
-		}),
+		"flows":    flows,
+		"metadata": metadata,
 	})
 }
 

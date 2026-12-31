@@ -54,13 +54,89 @@ export interface AggregatedFlow {
 
 export interface AggregatedFlowsResponse {
 	flows: AggregatedFlow[];
+	// Present only when a graph view was asked for and the server sent one.
+	graph?: ServerGraph;
 	metadata: {
 		count: number;
 		start: string;
 		end: string;
 		source: string;
+		totalCount?: number;
+		truncated?: boolean;
 		hourlyOnly?: HourlyOnly;
 	};
+}
+
+export interface ServerGraphDevice {
+	id: string;
+	endpoints?: string[];
+	name?: string;
+	txBytes: number;
+	rxBytes: number;
+	connections: number;
+	ports?: number[];
+	group?: string;
+	types?: string[];
+}
+
+export interface ServerGraphGroup {
+	id: string;
+	kind: 'tag' | 'user' | 'subnet';
+	label: string;
+	memberCount: number;
+	totalBytes: number;
+	connections: number;
+	expanded?: boolean;
+}
+
+export interface ServerGraphEdge {
+	source: string;
+	target: string;
+	trafficType: string;
+	txBytes: number;
+	rxBytes: number;
+}
+
+export interface ServerGraph {
+	mode: 'grouped' | 'full' | 'nodes' | 'types' | 'detail';
+	snapshot: string;
+	digest?: string;
+	groups?: ServerGraphGroup[];
+	devices: ServerGraphDevice[];
+	edges?: ServerGraphEdge[];
+	collapsedEdges?: ServerGraphEdge[];
+	flowDevices?: ServerGraphDevice[];
+	stats?: { totalNodes: number; totalConnections: number; totalBytes: number; tailscaleNodes: number; externalNodes: number };
+	peak?: ServerGraphDevice;
+	names?: { services: Record<string, { name: string; addrs: string[]; tags?: string[] }>; records: ServicesResponse['records'] };
+}
+
+export interface GraphQuery {
+	mode: 'auto' | 'nodes' | 'types' | 'detail';
+	snapshot?: string;
+	expand?: string[];
+	boundary?: string;
+	openMatched?: boolean;
+	match?: { digest: string; bits: string };
+	ports?: string;
+	node?: string;
+	peer?: string;
+}
+
+function graphQueryString(q: GraphQuery): string {
+	const params = new URLSearchParams({ graph: q.mode });
+	if (q.snapshot) params.set('snapshot', q.snapshot);
+	for (const id of q.expand ?? []) params.append('expand', id);
+	if (q.boundary) params.set('boundary', q.boundary);
+	if (q.openMatched) params.set('openMatched', '1');
+	if (q.match) {
+		params.set('digest', q.match.digest);
+		params.set('match', q.match.bits);
+	}
+	if (q.ports) params.set('ports', q.ports);
+	if (q.node) params.set('node', q.node);
+	if (q.peer) params.set('peer', q.peer);
+	return `&${params.toString()}`;
 }
 
 export interface PollerStatus {
@@ -132,13 +208,14 @@ export const tailscaleService = {
 		return api.get<ServicesResponse>('/services-records', { signal });
 	},
 
-	async getAggregatedFlows(start: Date, end: Date, trafficTypes?: string[], signal?: AbortSignal): Promise<AggregatedFlowsResponse> {
+	async getAggregatedFlows(start: Date, end: Date, trafficTypes?: string[], signal?: AbortSignal, graph?: GraphQuery): Promise<AggregatedFlowsResponse> {
 		const startISO = start.toISOString();
 		const endISO = end.toISOString();
 		let url = `/flow-logs/aggregated?start=${startISO}&end=${endISO}`;
 		if (trafficTypes && trafficTypes.length > 0) {
 			url += `&trafficTypes=${trafficTypes.join(',')}`;
 		}
+		if (graph) url += graphQueryString(graph);
 		return api.get<AggregatedFlowsResponse>(url, { signal });
 	},
 

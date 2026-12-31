@@ -17,7 +17,7 @@
 	import type { NetworkLink, NetworkNode as NetworkNodeType } from '#lib/types';
 	import { runElkGraph, runElkLayout, type LayoutMemory } from '#lib/utils/elk-layout';
 	import { keepGroupViewport, rememberLayout } from '#lib/graph/layout-reuse';
-	import { boundsOf, buildRenderModel, cullToViewport, groupIdsContaining } from '#lib/graph/aggregate';
+	import { boundsOf, buildRenderModel, cullToViewport, groupIdsContaining, type RenderModel } from '#lib/graph/aggregate';
 	import {
 		GROUP_LAYOUT_OPTIONS,
 		buildCompoundGraph,
@@ -25,6 +25,7 @@
 		sceneFromCompound,
 		type LayoutBox
 	} from '#lib/graph/elk-place';
+	import { expandServerGroups, loadFullGraph, type GroupedView } from '#lib/stores/server-graph-store';
 	import NetworkNode from './NetworkNode.svelte';
 	import GroupNode from './GroupNode.svelte';
 	import ClusterNode from './ClusterNode.svelte';
@@ -32,9 +33,11 @@
 	interface Props {
 		nodes: NetworkNodeType[];
 		edges: NetworkLink[];
+		// Set when the server grouped the graph; groups then load on demand.
+		server?: GroupedView | null;
 	}
 
-	let { nodes, edges }: Props = $props();
+	let { nodes, edges, server = null }: Props = $props();
 
 	const nodeTypes = {
 		network: NetworkNode as unknown as typeof NetworkNode,
@@ -59,6 +62,8 @@
 	let expanded = $state<{ id: string; label: string }[]>([]);
 	let firstMs = $state(0);
 	let expandMs = $state(0);
+	let expanding = $state('');
+	let expandError = $state('');
 	let sourceKey = '';
 	let requestToken = 0;
 	let mountedKey = '';
@@ -170,11 +175,14 @@
 		const token = ++requestToken;
 		const started = performance.now();
 		layoutPending = sceneNodes.length === 0;
-		const devices = new Map(nodeList.map((node) => [node.id, node]));
-		const collapsed = buildRenderModel(nodeList, edgeList, new Set());
-		const openIds = groupIdsContaining(collapsed, matched);
-		const model =
-			openIds.length > 0 ? buildRenderModel(nodeList, edgeList, new Set(openIds)) : collapsed;
+		expanding = '';
+		expandError = '';
+		const devices = server ? server.devices : new Map(nodeList.map((node) => [node.id, node]));
+		const collapsed = server ? server.collapsed : buildRenderModel(nodeList, edgeList, new Set());
+		const openIds = server ? server.opened.map((group) => group.id) : groupIdsContaining(collapsed, matched);
+		const model = server
+			? server.model
+			: openIds.length > 0 ? buildRenderModel(nodeList, edgeList, new Set(openIds)) : collapsed;
 		const collapsedFlow = modelToFlow(collapsed, devices, matched);
 		const flow = model === collapsed ? collapsedFlow : modelToFlow(model, devices, matched);
 		const collapsedLaid = await runElkLayout(
@@ -245,7 +253,7 @@
 
 	$effect(() => {
 		const matched = $searchMatchedNodeIds;
-		const key = `${topologyKey(nodes, edges)}|${[...matched].sort().join(',')}`;
+		const key = server ? `server|${server.key}` : `${topologyKey(nodes, edges)}|${[...matched].sort().join(',')}`;
 		if (key === sourceKey) return;
 		sourceKey = key;
 		if (layoutTimer) clearTimeout(layoutTimer);
@@ -268,9 +276,28 @@
 		const started = performance.now();
 		const token = ++requestToken;
 		const home = nodeBox(group);
-		const devices = new Map(nodes.map((node) => [node.id, node]));
 		const opened = new Set([...expanded.map((item) => item.id), groupId]);
-		const model = buildRenderModel(nodes, edges, opened);
+		let devices: Map<string, NetworkNodeType>;
+		let model: RenderModel;
+		if (server) {
+			expanding = data.displayName || groupId;
+			expandError = '';
+			try {
+				const loaded = await expandServerGroups([...opened], groupId);
+				if (token !== requestToken) return;
+				expanding = '';
+				if (!loaded) return;
+				({ devices, model } = loaded);
+			} catch (err) {
+				if (token !== requestToken) return;
+				expanding = '';
+				expandError = `Couldn't expand ${data.displayName || groupId}: ${err instanceof Error ? err.message : 'request failed'}`;
+				return;
+			}
+		} else {
+			devices = new Map(nodes.map((node) => [node.id, node]));
+			model = buildRenderModel(nodes, edges, opened);
+		}
 		const newMemberIds = new Set(
 			model.nodes
 				.filter((node) => node.kind === 'device' && !sceneNodes.some((existing) => existing.id === node.id))
@@ -307,7 +334,7 @@
 	function collapseGroup(_groupId: string) {
 		sceneNodes = flatNodes.map((node) => ({ ...node, position: { ...node.position } }));
 		sceneEdges = flatEdges;
-		const model = buildRenderModel(nodes, edges, new Set());
+		const model = server ? server.collapsed : buildRenderModel(nodes, edges, new Set());
 		groupCount = model.groupCount;
 		expanded = [];
 		lastRenderCollapsed = true;
@@ -358,7 +385,8 @@
 	class:is-animating={animating}
 	data-graph-mode="aggregated"
 	data-mounted={$flowNodesStore.length}
-	data-devices={deviceCount || nodes.length}
+	data-devices={deviceCount || server?.model.deviceCount || nodes.length}
+	data-graph-source={server ? 'server' : 'client'}
 	data-groups={groupCount}
 	data-layout-engine="elk"
 	data-layout-pending={layoutPending}
@@ -370,11 +398,22 @@
 	<div class="absolute left-3 top-3 z-10 max-w-md rounded-md border border-border bg-card/95 px-3 py-2 text-sm shadow">
 		<div>
 			{#if groupCount === 0 && layoutPending}
-				Grouping {nodes.length.toLocaleString()} devices...
+				Grouping {(server?.model.deviceCount ?? nodes.length).toLocaleString()} devices...
 			{:else}
 				{deviceCount.toLocaleString()} devices in {groupCount.toLocaleString()} groups. Click a group to expand.
 			{/if}
 		</div>
+		{#if expanding}
+			<div class="mt-1 text-xs text-muted-foreground" role="status">Loading {expanding}...</div>
+		{/if}
+		{#if expandError}
+			<div class="mt-1 text-xs text-destructive" role="alert">{expandError}</div>
+		{/if}
+		{#if server}
+			<button type="button" class="mt-1 text-xs text-primary hover:underline" onclick={loadFullGraph}>
+				Load all flows
+			</button>
+		{/if}
 		{#if expanded.length > 0}
 			<div class="mt-2 flex flex-wrap gap-1">
 				{#each expanded as item (item.id)}

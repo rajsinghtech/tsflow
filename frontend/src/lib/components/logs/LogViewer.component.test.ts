@@ -31,6 +31,7 @@ vi.mock('#lib/stores', () => {
 
 import { filterStore, filteredNodes, primaryMatchedNodes, processedNetwork, uiStore } from '#lib/stores';
 import LogViewer from './LogViewer.svelte';
+import { appliedNarrowing, partialFlows } from '#lib/stores/partial-flows';
 
 const windowLog: NetworkLog = {
 	logged: '2026-10-25T19:00:00Z',
@@ -102,6 +103,8 @@ describe('LogViewer filtering and cap', () => {
 		store(filteredNodes).set([]);
 		store(processedNetwork).set({ nodes: [], links: [] });
 		store(uiStore).set({ selectedNodeId: null, selectedEdgeId: null });
+		partialFlows.set(null);
+		appliedNarrowing.set(null);
 	});
 
 	it('lists only the flows that match the search', async () => {
@@ -170,5 +173,31 @@ describe('LogViewer filtering and cap', () => {
 		await render([group('100.64.0.1', [['100.64.0.2', 30], ['100.64.0.3', 20]])]);
 		expect(flows()).toHaveLength(1);
 		expect(flows()[0]).toContain('100.64.0.3');
+	});
+
+	it('labels a partial list', async () => {
+		const all = Array.from({ length: 700 }, (_, i) => group(`src-${i}`, [['dst', i + 1], ['other', 1]]));
+		store(filterStore).set({ search: 'dst', trafficTypes: ['virtual'] });
+		store(primaryMatchedNodes).set([{ id: 'dst', ips: [] }]);
+		partialFlows.set({ shown: 200, total: 700 });
+		await render(all.slice(500));
+		expect(summary()).toContain('200 of 700 entries');
+		expect(summary()).toContain('Shown:');
+	});
+
+	it('applies the device scope', async () => {
+		store(filterStore).set({ search: '', trafficTypes: ['virtual'], deviceScope: { owners: ['a@example.com'], tags: [] } });
+		store(primaryMatchedNodes).set([{ id: 'mine', ips: [] }]);
+		await render([group('mine', [['x', 2]]), group('theirs', [['y', 1]])]);
+		expect(flows()).toHaveLength(1);
+		expect(target.textContent).toContain('Showing flows of your devices');
+	});
+
+	it('keeps the loaded search while the next one loads', async () => {
+		store(filterStore).set({ search: 'next', trafficTypes: ['virtual'] });
+		appliedNarrowing.set({ search: 'prev', deviceScope: null });
+		store(primaryMatchedNodes).set([{ id: 'prev', ips: [] }]);
+		await render([group('prev', [['x', 2]])]);
+		expect(flows()).toHaveLength(1);
 	});
 });
