@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rajsinghtech/tsflow/backend/internal/access"
+	"github.com/rajsinghtech/tsflow/backend/internal/accesslog"
 	"github.com/rajsinghtech/tsflow/backend/internal/database"
 	"github.com/rajsinghtech/tsflow/backend/internal/services"
 )
@@ -137,6 +138,7 @@ func (h *Handlers) bindTailnet(c *gin.Context) (tailnetScope, bool) {
 		c.JSON(te.Status, body)
 		return tailnetScope{}, false
 	}
+	accesslog.SetTailnet(c.Request.Context(), binding.ID)
 	return tailnetScope{id: binding.ID, service: binding.Service, poller: binding.Poller}, true
 }
 

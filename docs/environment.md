@@ -36,6 +36,7 @@ Any variable read through the config helpers also accepts a `VITE_` prefix, for 
 | `TSFLOW_METRICS_TRAFFIC` | `false` | Add traffic metrics: byte, packet and flow counters by traffic type and protocol, and the last 15 minutes by tag, user and port, top 20 each. Needs `TSFLOW_METRICS_ADDR`. See [Traffic metrics](metrics.md#traffic-metrics). |
 | `TSFLOW_METRICS_TOP_TALKERS` | `0` | List this many top devices by bytes over the last 15 minutes, up to 100. `0` lists none. Needs `TSFLOW_METRICS_ADDR`. |
 | `TSFLOW_LOG_LEVEL` | - | `debug` logs every denied request instead of one per peer and reason a minute. |
+| `TSFLOW_ACCESS_LOG` | `off` | Writes a JSON access log line per request to stdout with the caller's login, tailnet, time window, filters and MCP tool. `all` covers every `/api` and `/mcp` request. `sensitive` covers only audit, export and policy reads. |
 
 ## tsnet serve mode
 
