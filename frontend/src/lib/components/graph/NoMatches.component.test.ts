@@ -14,6 +14,7 @@ vi.mock('#lib/stores/network-store', () => ({
 
 import NoMatches from './NoMatches.svelte';
 import { filterStore } from '#lib/stores/filter-store';
+import { setHiddenTrafficFinder } from '#lib/stores/hidden-traffic';
 
 let target: HTMLDivElement;
 let component: ReturnType<typeof mount> | null = null;
@@ -28,6 +29,7 @@ function render() {
 
 beforeEach(() => filterStore.reset());
 afterEach(async () => {
+	setHiddenTrafficFinder(null);
 	if (component) await unmount(component);
 	component = null;
 	target?.remove();
@@ -48,6 +50,20 @@ describe('NoMatches', () => {
 		expect(target.textContent).toContain('Try a shorter search');
 		button('Clear search')?.click();
 		expect(get(filterStore).search).toBe('');
+	});
+
+	it('waits for switched-off types that were not loaded', async () => {
+		let answer: (types: ['physical']) => void = () => {};
+		setHiddenTrafficFinder(() => new Promise((resolve) => (answer = resolve)));
+		filterStore.restoreSearch('nope');
+		render();
+		expect(target.textContent).toContain('Checking switched-off traffic types');
+		expect(target.textContent).not.toContain('Try a shorter search');
+		answer(['physical']);
+		await Promise.resolve();
+		await Promise.resolve();
+		flushSync();
+		expect(button('Show Physical')).toBeDefined();
 	});
 
 	it('explains an empty traffic type selection', () => {
