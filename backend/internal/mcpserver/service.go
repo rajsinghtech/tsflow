@@ -122,7 +122,7 @@ func newService(h *handlers.Handlers, version string, hostChecked bool) *Service
 			server.AddReceivingMiddleware(s.accessLog(rec, v))
 		}
 		return server
-	}, &mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: hostChecked})
+	}, &mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: hostChecked, MaxRequestBodyBytes: 1 << 20})
 	return s
 }
 
@@ -136,10 +136,26 @@ func (s *Service) serverFor(v Viewer) *mcp.Server {
 		SchemaCache:  s.schemas,
 	})
 	s.addTools(server, v)
+	server.AddReceivingMiddleware(toolDeadline)
 	if s.observe != nil {
 		server.AddReceivingMiddleware(s.toolMetrics)
 	}
 	return server
+}
+
+// toolTimeout bounds one tool call. The SDK does not always cancel a call
+// whose client left, and some tools run several queries.
+var toolTimeout = 60 * time.Second
+
+func toolDeadline(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if method == "tools/call" {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, toolTimeout)
+			defer cancel()
+		}
+		return next(ctx, method, req)
+	}
 }
 
 // toolMetrics reports tools/call requests to the observer. The SDK fails a

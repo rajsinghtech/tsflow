@@ -99,7 +99,7 @@ func NewObjectStoreSource(ctx context.Context, cfg ObjectStoreConfig) (*ObjectSt
 		if err != nil {
 			return nil, err
 		}
-		return &ObjectStoreSource{cfg: cfg, blobs: blobs}, nil
+		return &ObjectStoreSource{cfg: cfg, blobs: timedBlobs{blobs, objectStoreTimeout}}, nil
 	}
 	awsCfg, err := loadObjectStoreAWSConfig(ctx, cfg)
 	if err != nil {
@@ -107,7 +107,7 @@ func NewObjectStoreSource(ctx context.Context, cfg ObjectStoreConfig) (*ObjectSt
 	}
 
 	client := newS3Client(awsCfg, cfg)
-	return &ObjectStoreSource{cfg: cfg, blobs: &s3BlobClient{client: client, bucket: cfg.Bucket}}, nil
+	return &ObjectStoreSource{cfg: cfg, blobs: timedBlobs{&s3BlobClient{client: client, bucket: cfg.Bucket}, objectStoreTimeout}}, nil
 }
 
 func newS3Client(awsCfg aws.Config, cfg ObjectStoreConfig) *s3.Client {
@@ -651,6 +651,14 @@ func (s *ObjectStoreSource) readFlowLogs(ctx context.Context, p *Poller, key str
 		return nil, nil, err
 	}
 	defer body.Close()
+	flows, nodes, err := decodeFlowLogs(ctx, p, key, body, started)
+	if err != nil {
+		return nil, nil, transferFailure(ctx, body, err)
+	}
+	return flows, nodes, nil
+}
+
+func decodeFlowLogs(ctx context.Context, p *Poller, key string, body io.Reader, started time.Time) ([]database.FlowLog, []database.NodeMetadata, error) {
 	opened := time.Now()
 
 	reader, closeReader, err := decodeObjectBody(ctx, key, body)
@@ -682,10 +690,7 @@ func (s *ObjectStoreSource) readFlowLogs(ctx context.Context, p *Poller, key str
 		flows = append(flows, p.convertMapLog(logMap)...)
 	}
 	if err := scanner.Err(); err != nil {
-		if ctx.Err() != nil {
-			return nil, nil, ctx.Err()
-		}
-		return nil, nil, objectContentError{err}
+		return nil, nil, readFailure(ctx, err)
 	}
 	// The body streams through decompression and parsing, so download and
 	// parse time are one number after the open.
@@ -770,10 +775,7 @@ func decodeObjectBody(ctx context.Context, key string, body io.Reader) (io.Reade
 	case strings.HasSuffix(key, ".gz") || strings.HasSuffix(key, ".gzip"):
 		gzipReader, err := gzip.NewReader(body)
 		if err != nil {
-			if ctx.Err() != nil {
-				return nil, nil, ctx.Err()
-			}
-			return nil, nil, objectContentError{fmt.Errorf("failed to create gzip reader: %w", err)}
+			return nil, nil, readFailure(ctx, fmt.Errorf("failed to create gzip reader: %w", err))
 		}
 		return gzipReader, func() { gzipReader.Close() }, nil
 	}

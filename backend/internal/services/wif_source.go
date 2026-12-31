@@ -43,7 +43,7 @@ func newWIFSource(baseURL string, cfg *config.Config) *wifSource {
 	return &wifSource{
 		clientID:      cfg.TailscaleWIFClientID,
 		baseURL:       strings.TrimRight(baseURL, "/"),
-		httpClient:    &http.Client{Timeout: 30 * time.Second},
+		httpClient:    &http.Client{Timeout: tokenTimeout},
 		loadIDToken:   tailscaleIDTokenFunc(cfg),
 		now:           time.Now,
 		refreshBefore: wifRefreshBefore,
@@ -186,11 +186,5 @@ func jwtExpiry(token string) (time.Time, error) {
 }
 
 func wifHTTPClient(baseURL string, cfg *config.Config) *http.Client {
-	source := newWIFSource(baseURL, cfg)
-	return &http.Client{
-		Timeout: 30 * time.Minute,
-		Transport: &oauth2.Transport{
-			Source: source,
-		},
-	}
+	return newAPIClient(newWIFSource(baseURL, cfg))
 }

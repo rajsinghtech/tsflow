@@ -453,8 +453,8 @@ Startup fails when the settings disagree. Header mode without trusted CIDRs is r
 | `TSFLOW_POLL_INTERVAL` | How often to import new flow logs | `5m` |
 | `TSFLOW_INITIAL_BACKFILL` | How far back to fetch logs on the first start, as `6h` or `2d` | `6h` |
 | `TSFLOW_POLL_DELAY` | API backend only. Each poll fetches logs up to now minus this delay, because the logs API can publish a message a little after its logged time and a window is never re-read. Set `0` to poll up to now. S3 and GCS polling use `TSFLOW_S3_LOOKBACK` instead. | `2m` |
-| `TSFLOW_GRAPH_CACHE_MB` | Memory cap, in MiB, for the cache of closed hours that the graph view reads. Each cached hour stays until a late write or retention changes it, so wide live windows only read the current hour from disk. Each hour takes about 0.5 MiB at 1k nodes, 2.3 MiB at 5k and 9 MiB at 20k, so the default holds a full day at 20k nodes. Least-recently-used hours are evicted at the cap. Set `0` to disable. | `256` |
-| `TSFLOW_SQLITE_CACHE_MB` | SQLite page cache, in MiB, of the one writer connection. Each import upserts into the node_pairs indexes, so on a large database a small cache turns most rows into disk reads. It grows only as pages are read, up to the cap. Read connections keep about 40 MiB each. | `1024` |
+| `TSFLOW_GRAPH_CACHE_MB` | Memory cap, in MiB, for the cache of closed hours that the graph view reads. Each cached hour stays until a late write or retention changes it, so wide live windows only read the current hour from disk. Each hour takes about 0.5 MiB at 1k nodes, 2.3 MiB at 5k and 9 MiB at 20k, so the default holds a full day at 20k nodes. Least-recently-used hours are evicted at the cap. Unset under a container memory limit, it is at most an eighth of that limit. Set `0` to disable. | `256` |
+| `TSFLOW_SQLITE_CACHE_MB` | SQLite page cache, in MiB, of the one writer connection. Each import upserts into the node_pairs indexes, so on a large database a small cache turns most rows into disk reads. It grows only as pages are read, up to the cap. Unset under a container memory limit, it is at most a quarter of that limit. Read connections keep about 40 MiB each. | `1024` |
 | `TSFLOW_SQLITE_MMAP_MB` | SQLite `mmap_size`, in MiB, for every connection. Mapped pages are the OS page cache, shared by all connections, so this is not multiplied per connection. Set `0` to disable. | `1024` |
 | `TSFLOW_RETENTION` | How long to keep flow data, as `720h` or `30d`. At least `1h`. Set `0` to disable cleanup. | `720h` |
 | `TSFLOW_MINUTE_RETENTION` | Keep per-minute pair data for this long and only hourly rollups before that. See [docs/tiered-retention.md](docs/tiered-retention.md). | off |
@@ -476,7 +476,7 @@ The older S3 names still work when the `TSFLOW_S3_*` name is unset: `TAILSCALE_L
 
 ### Data Storage
 
-TSFlow stores per-minute flow aggregates in SQLite with a rolling retention window (default 30 days). Charts over wider windows use query-time bucketing — no data loss from pre-aggregation. When `TSFLOW_FLOW_BACKEND=s3`, TSFlow imports immutable `network/YYYY/MM/DD/*.ndjson`, `*.ndjson.zst`, `*.ndjson.zstd`, `*.ndjson.gz`, or `*.ndjson.gzip` objects from S3-compatible storage and tracks ingested object keys so repeated polling does not double count traffic.
+TSFlow stores per-minute flow aggregates in SQLite with a rolling retention window (default 30 days). tsflow creates new data directories and database files readable only by the user running it. Charts over wider windows use query-time bucketing — no data loss from pre-aggregation. When `TSFLOW_FLOW_BACKEND=s3`, TSFlow imports immutable `network/YYYY/MM/DD/*.ndjson`, `*.ndjson.zst`, `*.ndjson.zstd`, `*.ndjson.gz`, or `*.ndjson.gzip` objects from S3-compatible storage and tracks ingested object keys so repeated polling does not double count traffic.
 
 #### Missing data
 

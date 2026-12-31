@@ -211,7 +211,7 @@ func (l *lateTransport) connect(service *TailscaleService) {
 
 func newLateService(spec config.TailnetSpec) (*TailscaleService, *lateTransport) {
 	transport := &lateTransport{}
-	client := &http.Client{Timeout: 30 * time.Minute, Transport: transport}
+	client := &http.Client{Timeout: apiBackstop, Transport: transport}
 	baseURL := strings.TrimRight(spec.APIURL, "/")
 	parsed, err := url.Parse(baseURL)
 	if err != nil || parsed.Host == "" {

@@ -109,7 +109,8 @@ type Config struct {
 	TsnetAuthKey      string
 	TsnetClientSecret string
 	// bucketDefaulted means FlowObjectStoreBucket holds the built-in name.
-	bucketDefaulted bool
+	bucketDefaulted                           bool
+	sqliteCacheDefaulted, graphCacheDefaulted bool
 	// invalidBools are boolean variables whose value did not parse.
 	invalidBools []string
 	// Access is opt-in tailnet identity. The zero value leaves requests open.
@@ -189,6 +190,8 @@ func Load() *Config {
 	cfg.TsnetAuthKey = strings.TrimSpace(firstEnv("TS_AUTHKEY", "TS_AUTH_KEY"))
 	cfg.TsnetClientSecret = strings.TrimSpace(os.Getenv("TS_CLIENT_SECRET"))
 	cfg.bucketDefaulted = getEnvWithFallback("TSFLOW_S3_BUCKET") == "" && getEnvWithFallback("TAILSCALE_LOGS_S3_BUCKET") == ""
+	cfg.sqliteCacheDefaulted = getEnvWithFallback("TSFLOW_SQLITE_CACHE_MB") == ""
+	cfg.graphCacheDefaulted = getEnvWithFallback("TSFLOW_GRAPH_CACHE_MB") == ""
 	cfg.Access = cfg.loadAccess()
 	return cfg
 }

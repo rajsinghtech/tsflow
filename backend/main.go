@@ -158,11 +158,11 @@ func main() {
 	}
 
 	// Ensure data directory exists
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0700); err != nil {
 		log.Fatalf("Failed to create data directory: %v", err)
 	}
 
-	sqliteCache, err := cfg.SQLiteCacheBytes()
+	sqliteCache, cacheBytes, err := cfg.CacheSizes(config.MemoryLimit())
 	if err != nil {
 		log.Fatalf("Invalid configuration: %v", err)
 	}
@@ -179,10 +179,6 @@ func main() {
 	}
 	log.Printf("SQLite: writer cache %d MiB, mmap %d MiB", sqliteCache>>20, sqliteMmap>>20)
 
-	cacheBytes, err := cfg.GraphCacheBytes()
-	if err != nil {
-		log.Fatalf("Invalid configuration: %v", err)
-	}
 	store.SetClosedHourCacheBytes(cacheBytes)
 	if cacheBytes > 0 {
 		log.Printf("Graph cache: up to %d MiB of closed hours", cacheBytes>>20)
@@ -476,7 +472,7 @@ func startAudit(initCtx, runCtx context.Context, cfg config.Audit, tailnets []co
 	if !cfg.Enabled {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0700); err != nil {
 		log.Printf("ERROR audit logs disabled: %v", err)
 		return nil
 	}

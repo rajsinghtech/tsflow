@@ -39,29 +39,10 @@ func (h *Handlers) GetServicesAndRecords(c *gin.Context) {
 	if !ok {
 		return
 	}
-	ctx := c.Request.Context()
-	if err := ctx.Err(); err != nil && writeContextError(c, err) {
+	vipServices, staticRecords, err := tn.service.ServicesAndRecords(c.Request.Context())
+	if err != nil {
+		writeContextError(c, err)
 		return
-	}
-
-	// Fetch VIP services
-	vipServices, servicesErr := tn.service.GetVIPServices(ctx)
-	if servicesErr != nil {
-		if writeContextError(c, servicesErr) {
-			return
-		}
-		log.Printf("WARNING GetVIPServices failed: %v", servicesErr)
-		vipServices = make(map[string]services.VIPServiceInfo)
-	}
-
-	// Fetch static records
-	staticRecords, recordsErr := tn.service.GetStaticRecords(ctx)
-	if recordsErr != nil {
-		if writeContextError(c, recordsErr) {
-			return
-		}
-		log.Printf("WARNING GetStaticRecords failed: %v", recordsErr)
-		staticRecords = make(map[string]services.StaticRecordInfo)
 	}
 
 	response := gin.H{
