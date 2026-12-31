@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rajsinghtech/tsflow/backend/internal/access"
+	"github.com/rajsinghtech/tsflow/backend/internal/accesslog"
 	"github.com/rajsinghtech/tsflow/backend/internal/config"
 	"github.com/rajsinghtech/tsflow/backend/internal/handlers"
 )
@@ -105,7 +106,12 @@ func New(h *handlers.Handlers, version string) *Service {
 		schemas: mcp.NewSchemaCache(),
 	}
 	s.http = mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		return s.serverFor(viewerFrom(r.Context()))
+		v := viewerFrom(r.Context())
+		server := s.serverFor(v)
+		if rec := accesslog.From(r.Context()); rec != nil {
+			server.AddReceivingMiddleware(s.accessLog(rec, v))
+		}
+		return server
 	}, &mcp.StreamableHTTPOptions{Stateless: true})
 	return s
 }

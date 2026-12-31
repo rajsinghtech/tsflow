@@ -17,6 +17,7 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/rajsinghtech/tsflow/backend/frontend"
 	"github.com/rajsinghtech/tsflow/backend/internal/access"
+	"github.com/rajsinghtech/tsflow/backend/internal/accesslog"
 	"github.com/rajsinghtech/tsflow/backend/internal/audit"
 	"github.com/rajsinghtech/tsflow/backend/internal/config"
 	"github.com/rajsinghtech/tsflow/backend/internal/database"
@@ -299,6 +300,14 @@ func main() {
 	}
 	if promMetrics != nil {
 		router.Use(promMetrics.Middleware())
+	}
+	accessLogMode, err := config.LoadAccessLogMode()
+	if err != nil {
+		log.Fatalf("Configuration error: %v", err)
+	}
+	if accessLogMode != config.AccessLogOff {
+		router.Use(accesslog.Middleware(os.Stdout, accessLogMode == config.AccessLogAll))
+		log.Printf("Access log: %s", accessLogMode)
 	}
 	trustedProxies, err := cfg.ClientIPTrustedProxies()
 	if err == nil {
